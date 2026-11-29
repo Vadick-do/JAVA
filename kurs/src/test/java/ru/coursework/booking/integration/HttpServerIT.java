@@ -24,6 +24,7 @@ import ru.coursework.booking.features.slots.repository.postgres.PostgresSlotRepo
 import ru.coursework.booking.features.slots.service.SlotService;
 import ru.coursework.booking.features.slots.transport.http.SlotHandler;
 
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -34,7 +35,9 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HttpServerIT {
@@ -83,6 +86,20 @@ class HttpServerIT {
         HttpResponse<String> resources = get("/api/v1/resources");
         assertJsonStatus(resources, 200);
         assertEquals(JSON.readTree("[]"), JSON.readTree(resources.body()));
+    }
+
+    @Test
+    void servesBookingApiAsYaml() throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/booking-api.yaml"))
+                .timeout(Duration.ofSeconds(5)).GET().build();
+        HttpResponse<byte[]> response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+
+        assertEquals(200, response.statusCode());
+        assertEquals("application/yaml", response.headers().firstValue("Content-Type").orElseThrow());
+        try (InputStream specification = HttpServer.class.getResourceAsStream("/booking-api.yaml")) {
+            assertNotNull(specification);
+            assertArrayEquals(specification.readAllBytes(), response.body());
+        }
     }
 
     @Test

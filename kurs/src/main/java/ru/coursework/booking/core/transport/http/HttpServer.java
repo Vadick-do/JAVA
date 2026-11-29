@@ -12,6 +12,7 @@ import ru.coursework.booking.features.bookings.transport.http.BookingHandler;
 import ru.coursework.booking.features.resources.transport.http.ResourceHandler;
 import ru.coursework.booking.features.slots.transport.http.SlotHandler;
 
+import java.io.InputStream;
 import java.util.Map;
 
 public final class HttpServer {
@@ -30,6 +31,14 @@ public final class HttpServer {
                 mapper.enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY);
             }));
             config.routes.get("/health", context -> context.json(Map.of("status", "UP")));
+            config.routes.get("/booking-api.yaml", context -> {
+                try (InputStream specification = HttpServer.class.getResourceAsStream("/booking-api.yaml")) {
+                    if (specification == null) {
+                        throw new IllegalStateException("Описание API бронирования отсутствует в ресурсах приложения.");
+                    }
+                    context.contentType("application/yaml").result(specification.readAllBytes());
+                }
+            });
             config.routes.get("/api/v1/resources", resources::findAll);
             config.routes.get("/api/v1/resources/{id}", resources::findById);
             config.routes.get("/api/v1/resources/{id}/slots", slots::findAvailable);
