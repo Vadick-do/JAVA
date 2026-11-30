@@ -14,6 +14,8 @@ public interface BookingRepository {
 
     Optional<Booking> findById(Connection connection, UUID id) throws SQLException;
 
+    List<Booking> findRecent(Connection connection, int limit) throws SQLException;
+
     List<ExpiredHoldCandidate> findExpiredHoldCandidates(Connection connection, int limit) throws SQLException;
 
     Instant currentTime(Connection connection) throws SQLException;

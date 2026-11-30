@@ -3,8 +3,10 @@ package ru.coursework.booking.core.transport.http;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import io.javalin.Javalin;
+import io.javalin.http.Context;
 import io.javalin.http.HandlerType;
 import io.javalin.http.HttpResponseException;
+import io.javalin.http.staticfiles.Location;
 import io.javalin.json.JavalinJackson;
 import io.javalin.router.Endpoint;
 import ru.coursework.booking.core.logging.ApplicationLog;
@@ -12,6 +14,7 @@ import ru.coursework.booking.features.bookings.transport.http.BookingHandler;
 import ru.coursework.booking.features.resources.transport.http.ResourceHandler;
 import ru.coursework.booking.features.slots.transport.http.SlotHandler;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.util.Map;
 
@@ -30,15 +33,16 @@ public final class HttpServer {
                 mapper.enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
                 mapper.enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY);
             }));
-            config.routes.get("/health", context -> context.json(Map.of("status", "UP")));
-            config.routes.get("/booking-api.yaml", context -> {
-                try (InputStream specification = HttpServer.class.getResourceAsStream("/booking-api.yaml")) {
-                    if (specification == null) {
-                        throw new IllegalStateException("Описание API бронирования отсутствует в ресурсах приложения.");
-                    }
-                    context.contentType("application/yaml").result(specification.readAllBytes());
-                }
+            config.staticFiles.add(files -> {
+                files.hostedPath = "/swagger/assets";
+                files.directory = "/META-INF/resources/webjars/swagger-ui/5.36.0";
+                files.location = Location.CLASSPATH;
             });
+            config.routes.get("/health", context -> context.json(Map.of("status", "UP")));
+            config.routes.get("/swagger", context ->
+                    serveResource(context, "/swagger.html", "text/html; charset=utf-8"));
+            config.routes.get("/booking-api.yaml", context ->
+                    serveResource(context, "/booking-api.yaml", "application/yaml"));
             config.routes.get("/api/v1/resources", resources::findAll);
             config.routes.get("/api/v1/resources/{id}", resources::findById);
             config.routes.get("/api/v1/resources/{id}/slots", slots::findAvailable);
@@ -76,5 +80,14 @@ public final class HttpServer {
             config.events.serverStarted(() -> log.event("HTTP-сервер запущен."));
             config.events.serverStopped(() -> log.event("HTTP-сервер остановлен."));
         });
+    }
+
+    private static void serveResource(Context context, String path, String contentType) throws IOException {
+        try (InputStream resource = HttpServer.class.getResourceAsStream(path)) {
+            if (resource == null) {
+                throw new IllegalStateException("Ресурс приложения отсутствует: " + path);
+            }
+            context.contentType(contentType).result(resource.readAllBytes());
+        }
     }
 }

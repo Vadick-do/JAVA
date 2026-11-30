@@ -251,6 +251,31 @@ class BookingServiceIT {
         assertEquals(3, countBookings());
     }
 
+    @Test
+    void listsRecentBookingsInOrderWithoutWritingEffectiveExpiration() throws SQLException {
+        assertTrue(service.findRecent().isEmpty());
+        UUID expired;
+        UUID oldest;
+        try (Connection connection = connections.open()) {
+            Instant now = bookings.currentTime(connection);
+            expired = insertBooking(connection, 2, "HOLD", now.minusSeconds(610));
+            for (int index = 0; index < 49; index++) {
+                insertBooking(connection, 1, "CANCELLED", now.minusSeconds(700 + index));
+            }
+            oldest = insertBooking(connection, 1, "CANCELLED", now.minusSeconds(800));
+        }
+        Booking active = service.createHold(1);
+        List<Booking> recent = service.findRecent();
+        assertEquals(50, recent.size());
+        assertEquals(active.getId(), recent.get(0).getId());
+        assertEquals(BookingStatus.HOLD, recent.get(0).getStatus());
+        assertEquals(expired, recent.get(1).getId());
+        assertEquals(BookingStatus.EXPIRED, recent.get(1).getStatus());
+        assertEquals("HOLD", readStatus(expired));
+        assertFalse(recent.stream().anyMatch(booking -> booking.getId().equals(oldest)));
+        assertEquals(oldest, service.findById(oldest).getId());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"CANCELLED", "EXPIRED"})
     void keepsFinalHistoryWhenSlotIsReused(String status) throws SQLException {

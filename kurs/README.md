@@ -86,6 +86,8 @@ curl -i http://127.0.0.1:18080/health
 
 ## HTTP API
 
+После `make up` Swagger UI доступен по адресу [http://127.0.0.1:8080/swagger](http://127.0.0.1:8080/swagger). Спецификация OpenAPI доступна по пути `/booking-api.yaml`.
+
 | Запрос | Результат |
 | --- | --- |
 | `GET /health` | 200, `{"status":"UP"}`; проверяет ответ HTTP-приложения |

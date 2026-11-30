@@ -18,30 +18,49 @@ import java.util.Optional;
 import java.util.UUID;
 
 public final class PostgresBookingRepository implements BookingRepository {
+    private static final String SELECT_BOOKINGS = """
+            SELECT b.id, b.status, b.created_at, b.expires_at, b.customer_name, b.customer_contact,
+                   b.confirmed_at, b.cancelled_at, s.id AS slot_id, s.resource_id, s.starts_at, s.ends_at
+            FROM bookings b JOIN slots s ON s.id = b.slot_id
+            """;
+
     @Override
     public Optional<Booking> findById(Connection connection, UUID id) throws SQLException {
-        String sql = """
-                SELECT b.id, b.status, b.created_at, b.expires_at, b.customer_name, b.customer_contact,
-                       b.confirmed_at, b.cancelled_at, s.id AS slot_id, s.resource_id, s.starts_at, s.ends_at
-                FROM bookings b JOIN slots s ON s.id = b.slot_id
-                WHERE b.id = ?
-                """;
-        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+        try (PreparedStatement statement = connection.prepareStatement(SELECT_BOOKINGS + "WHERE b.id = ?")) {
             statement.setQueryTimeout(5);
             statement.setObject(1, id);
             try (ResultSet rows = statement.executeQuery()) {
                 if (!rows.next()) {
                     return Optional.empty();
                 }
-                Slot slot = new Slot(rows.getLong("slot_id"), rows.getLong("resource_id"),
-                        readInstant(rows, "starts_at"), readInstant(rows, "ends_at"));
-                return Optional.of(Booking.restore(rows.getObject("id", UUID.class), slot,
-                        BookingStatus.valueOf(rows.getString("status")),
-                        readInstant(rows, "created_at"), readInstant(rows, "expires_at"),
-                        rows.getString("customer_name"), rows.getString("customer_contact"),
-                        readInstant(rows, "confirmed_at"), readInstant(rows, "cancelled_at")));
+                return Optional.of(readBooking(rows));
             }
         }
+    }
+
+    @Override
+    public List<Booking> findRecent(Connection connection, int limit) throws SQLException {
+        String sql = SELECT_BOOKINGS + "ORDER BY b.created_at DESC, b.id DESC LIMIT ?";
+        List<Booking> bookings = new ArrayList<>();
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setQueryTimeout(5);
+            statement.setInt(1, limit);
+            try (ResultSet rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    bookings.add(readBooking(rows));
+                }
+            }
+        }
+        return bookings;
+    }
+
+    private Booking readBooking(ResultSet rows) throws SQLException {
+        Slot slot = new Slot(rows.getLong("slot_id"), rows.getLong("resource_id"),
+                readInstant(rows, "starts_at"), readInstant(rows, "ends_at"));
+        return Booking.restore(rows.getObject("id", UUID.class), slot, BookingStatus.valueOf(rows.getString("status")),
+                readInstant(rows, "created_at"), readInstant(rows, "expires_at"),
+                rows.getString("customer_name"), rows.getString("customer_contact"),
+                readInstant(rows, "confirmed_at"), readInstant(rows, "cancelled_at"));
     }
 
     private Instant readInstant(ResultSet rows, String column) throws SQLException {

@@ -1,4 +1,4 @@
-.PHONY: build test test-integration run up down logs
+.PHONY: build test test-integration run console up down logs
 
 build:
 	docker compose build app
@@ -23,6 +23,10 @@ test-integration:
 
 run:
 	docker compose run --rm -T --service-ports --build app
+
+console:
+	docker compose stop app
+	docker compose run --rm --service-ports --build app --config /app/application.properties --console
 
 up:
 	docker compose up -d --build --wait app socat

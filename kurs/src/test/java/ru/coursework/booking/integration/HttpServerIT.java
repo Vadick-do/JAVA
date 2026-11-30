@@ -9,6 +9,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import ru.coursework.booking.core.config.AppConfig;
 import ru.coursework.booking.core.repository.postgres.ConnectionFactory;
@@ -100,6 +101,19 @@ class HttpServerIT {
             assertNotNull(specification);
             assertArrayEquals(specification.readAllBytes(), response.body());
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "/swagger, html",
+            "/swagger/assets/swagger-ui.css, css",
+            "/swagger/assets/swagger-ui-bundle.js, javascript"
+    })
+    void servesSwaggerPageAndAssets(String path, String expectedContentType) throws Exception {
+        HttpResponse<String> response = get(path);
+        assertEquals(200, response.statusCode());
+        assertTrue(response.headers().firstValue("Content-Type").orElseThrow().contains(expectedContentType));
+        assertTrue(!response.body().isBlank());
     }
 
     @Test

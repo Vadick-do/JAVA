@@ -2,6 +2,7 @@ package ru.coursework.booking;
 
 import io.javalin.Javalin;
 import ru.coursework.booking.background.ExpiredHoldCleanup;
+import ru.coursework.booking.console.AdminConsole;
 import ru.coursework.booking.core.config.AppConfig;
 import ru.coursework.booking.core.logging.ApplicationLog;
 import ru.coursework.booking.core.repository.postgres.MigrationRunner;
@@ -22,8 +23,9 @@ import java.nio.file.Path;
 
 public class Application {
     public static void main(String[] args) {
-        if (args.length != 2 || !args[0].equals("--config")) {
-            System.err.println("Использование: --config <путь к application.properties>");
+        boolean consoleMode = args.length == 3 && args[2].equals("--console");
+        if ((args.length != 2 && !consoleMode) || !args[0].equals("--config")) {
+            System.err.println("Использование: --config <путь к application.properties> [--console]");
             System.exit(1);
         }
 
@@ -49,7 +51,7 @@ public class Application {
             return;
         }
         try {
-            start(config, log);
+            start(config, log, consoleMode);
         } catch (RuntimeException exception) {
             try (log) {
                 log.error("Не удалось запустить сервер", exception);
@@ -58,7 +60,7 @@ public class Application {
         }
     }
 
-    private static void start(AppConfig config, ApplicationLog log) {
+    private static void start(AppConfig config, ApplicationLog log, boolean consoleMode) {
         int appliedMigrations = new MigrationRunner(config).migrate();
         log.event("Схема PostgreSQL готова. Применено миграций: " + appliedMigrations + ".");
         ConnectionFactory connections = new ConnectionFactory(config);
@@ -86,6 +88,15 @@ public class Application {
                 exception.addSuppressed(stopError);
             }
             throw exception;
+        }
+        if (consoleMode) {
+            try {
+                new AdminConsole(resources, slots, bookings, log).run();
+            } catch (IOException | RuntimeException exception) {
+                log.error("Ошибка административной консоли", exception);
+                System.exit(1);
+            }
+            System.exit(0);
         }
     }
 
