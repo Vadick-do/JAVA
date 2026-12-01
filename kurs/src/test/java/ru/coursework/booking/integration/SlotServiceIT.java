@@ -90,6 +90,32 @@ class SlotServiceIT {
     }
 
     @Test
+    void generatesHourlyGridAndPreservesExistingSlotOnRetries() throws SQLException {
+        insertSlot(3_000_000_000L, 7, from.plus(Duration.ofHours(1)));
+
+        assertEquals(2, service.generate(7, from, to));
+        assertTrue(repository.lastConnection.isClosed());
+        assertEquals(0, service.generate(7, from, to));
+        List<Slot> grid = service.findAvailable(7, from, to.plus(Duration.ofHours(1)));
+        assertEquals(3, grid.size());
+        assertEquals(from, grid.getFirst().getStartsAt());
+        assertEquals(3_000_000_000L, grid.get(1).getId());
+        assertEquals(to, grid.getLast().getEndsAt());
+        assertEquals(168, service.generate(8, from, from.plus(Duration.ofDays(7))));
+    }
+
+    @Test
+    void rejectsInvalidGridsAndUnavailableResources() throws SQLException {
+        assertThrows(IllegalArgumentException.class, () -> service.generate(7, from.plusNanos(1), to));
+        assertThrows(IllegalArgumentException.class, () -> service.generate(7, from, to.minusSeconds(1)));
+        assertThrows(IllegalArgumentException.class, () -> service.generate(7, to, from));
+        assertThrows(IllegalArgumentException.class, () -> service.generate(7, from, from.plus(Duration.ofHours(169))));
+        assertThrows(IllegalArgumentException.class, () -> service.generate(9, from, to));
+        assertThrows(NoSuchElementException.class, () -> service.generate(10, from, to));
+        assertTrue(service.findAvailable(7, from, to).isEmpty());
+    }
+
+    @Test
     void readsOnlyFullyContainedSlotsOfRequestedResourceInTimeOrder() throws SQLException {
         insertSlot(3_000_000_000L, 7, from);
         insertSlot(2, 7, from.plusSeconds(3600));
@@ -265,6 +291,12 @@ class SlotServiceIT {
         public Optional<Slot> lockById(Connection connection, long id) throws SQLException {
             lastConnection = connection;
             return delegate.lockById(connection, id);
+        }
+
+        @Override
+        public int insertGrid(Connection connection, long resourceId, Instant from, Instant to) throws SQLException {
+            lastConnection = connection;
+            return delegate.insertGrid(connection, resourceId, from, to);
         }
     }
 }

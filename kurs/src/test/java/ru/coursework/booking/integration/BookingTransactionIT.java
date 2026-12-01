@@ -8,12 +8,15 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import ru.coursework.booking.core.config.AppConfig;
+import ru.coursework.booking.core.domain.BookingStatus;
 import ru.coursework.booking.core.domain.Resource;
 import ru.coursework.booking.core.domain.Slot;
 import ru.coursework.booking.core.repository.postgres.ConnectionFactory;
 import ru.coursework.booking.core.repository.postgres.MigrationRunner;
 import ru.coursework.booking.features.bookings.repository.BookingRepository;
 import ru.coursework.booking.features.bookings.repository.postgres.PostgresBookingRepository;
+import ru.coursework.booking.features.bookings.service.BookingService;
+import ru.coursework.booking.features.bookings.service.ResourceInactiveException;
 import ru.coursework.booking.features.resources.repository.ResourceRepository;
 import ru.coursework.booking.features.resources.repository.postgres.PostgresResourceRepository;
 import ru.coursework.booking.features.slots.repository.SlotRepository;
@@ -28,6 +31,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -35,6 +39,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -53,6 +58,35 @@ class BookingTransactionIT {
         AppConfig config = AppConfig.load(file, System.getenv());
         connections = new ConnectionFactory(config);
         new MigrationRunner(config).migrate();
+    }
+
+    @Test
+    void deactivationBlocksNewHoldAndPreservesExistingHold() throws Exception {
+        BookingService service = new BookingService(connections, resources, slots, bookings);
+        UUID existing = service.createHold(1).getId();
+        try (Connection first = connections.open(); Connection observer = connections.open()) {
+            first.setAutoCommit(false);
+            int blockerPid = backendPid(first);
+            assertTrue(resources.deactivate(first, 7));
+
+            ExecutorService worker = Executors.newSingleThreadExecutor();
+            try {
+                Future<?> result = worker.submit(() -> service.createHold(2));
+                awaitBlocked(observer, blockerPid, 0, result);
+                first.commit();
+                ExecutionException error = assertThrows(ExecutionException.class, () -> result.get(7, TimeUnit.SECONDS));
+                assertInstanceOf(ResourceInactiveException.class, error.getCause());
+                assertEquals(BookingStatus.HOLD, service.findById(existing).getStatus());
+                assertEquals(BookingStatus.CONFIRMED,
+                        service.confirmBooking(existing, "Тест", "test@example.test").getStatus());
+            } finally {
+                try {
+                    first.rollback();
+                } finally {
+                    stopWorker(worker);
+                }
+            }
+        }
     }
 
     @BeforeEach
@@ -294,10 +328,14 @@ class BookingTransactionIT {
 
     private void awaitBlocked(Connection observer, int blockerPid, int waiterPid, Future<?> result) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-        try (var statement = observer.prepareStatement("SELECT ? = ANY(pg_blocking_pids(?))")) {
+        try (var statement = observer.prepareStatement("""
+                SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                               WHERE (? = 0 OR pid = ?) AND ? = ANY(pg_blocking_pids(pid)))
+                """)) {
             statement.setQueryTimeout(1);
-            statement.setInt(1, blockerPid);
+            statement.setInt(1, waiterPid);
             statement.setInt(2, waiterPid);
+            statement.setInt(3, blockerPid);
             while (System.nanoTime() < deadline) {
                 try (var rows = statement.executeQuery()) {
                     assertTrue(rows.next());

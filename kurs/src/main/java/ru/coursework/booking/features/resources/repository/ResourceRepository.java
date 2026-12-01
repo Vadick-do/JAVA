@@ -1,6 +1,7 @@
 package ru.coursework.booking.features.resources.repository;
 
 import ru.coursework.booking.core.domain.Resource;
+import ru.coursework.booking.core.domain.ResourceType;
 
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -13,4 +14,10 @@ public interface ResourceRepository {
     Optional<Resource> findById(Connection connection, long id) throws SQLException;
 
     Optional<Resource> lockById(Connection connection, long id) throws SQLException;
+
+    Resource insert(Connection connection, String name, ResourceType type, int capacity) throws SQLException;
+
+    Optional<Resource> updateDetails(Connection connection, long id, String name, int capacity) throws SQLException;
+
+    boolean deactivate(Connection connection, long id) throws SQLException;
 }

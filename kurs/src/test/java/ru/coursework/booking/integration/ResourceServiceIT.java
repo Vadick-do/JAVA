@@ -20,6 +20,7 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.NoSuchElementException;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -61,6 +62,33 @@ class ResourceServiceIT {
         assertTrue(repository.lastConnection.isClosed());
         assertTrue(service.findById(1).isEmpty());
         assertTrue(repository.lastConnection.isClosed());
+    }
+
+    @Test
+    void createsEditsAndDeactivatesResource() throws SQLException {
+        Resource created = service.create("  Зал 'Север'  ", ResourceType.MEETING_ROOM, 8);
+        long id = created.getId();
+        assertResource(created, id, "Зал 'Север'", ResourceType.MEETING_ROOM, 8, true);
+        assertTrue(repository.lastConnection.isClosed());
+
+        Resource updated = service.updateDetails(id, "Новый зал", 12);
+        assertResource(updated, id, "Новый зал", ResourceType.MEETING_ROOM, 12, true);
+        service.deactivate(id);
+        service.deactivate(id);
+        assertResource(service.findById(id).orElseThrow(), id, "Новый зал", ResourceType.MEETING_ROOM, 12, false);
+        assertThrows(NoSuchElementException.class, () -> service.updateDetails(Long.MAX_VALUE, "Стол", 4));
+        assertThrows(NoSuchElementException.class, () -> service.deactivate(Long.MAX_VALUE));
+    }
+
+    @Test
+    void validatesChangesBeforeWriting() throws SQLException {
+        assertThrows(IllegalArgumentException.class, () -> service.create(" ", ResourceType.TABLE, 2));
+        assertThrows(IllegalArgumentException.class, () -> service.create("а".repeat(101), ResourceType.TABLE, 2));
+        assertThrows(IllegalArgumentException.class, () -> service.create("Стол\0", ResourceType.TABLE, 2));
+        assertThrows(IllegalArgumentException.class, () -> service.create("Стол", null, 2));
+        assertThrows(IllegalArgumentException.class, () -> service.create("Стол", ResourceType.TABLE, 0));
+        assertThrows(IllegalArgumentException.class, () -> service.updateDetails(1, "Стол", -1));
+        assertTrue(service.findAll().isEmpty());
     }
 
     @Test
@@ -173,6 +201,24 @@ class ResourceServiceIT {
         public Optional<Resource> lockById(Connection connection, long id) throws SQLException {
             track(connection);
             return delegate.lockById(connection, id);
+        }
+
+        @Override
+        public Resource insert(Connection connection, String name, ResourceType type, int capacity) throws SQLException {
+            track(connection);
+            return delegate.insert(connection, name, type, capacity);
+        }
+
+        @Override
+        public Optional<Resource> updateDetails(Connection connection, long id, String name, int capacity) throws SQLException {
+            track(connection);
+            return delegate.updateDetails(connection, id, name, capacity);
+        }
+
+        @Override
+        public boolean deactivate(Connection connection, long id) throws SQLException {
+            track(connection);
+            return delegate.deactivate(connection, id);
         }
 
         private void track(Connection connection) throws SQLException {

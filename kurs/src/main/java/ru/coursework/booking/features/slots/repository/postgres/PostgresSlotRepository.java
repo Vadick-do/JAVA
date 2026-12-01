@@ -17,6 +17,24 @@ import java.util.Optional;
 
 public final class PostgresSlotRepository implements SlotRepository {
     @Override
+    public int insertGrid(Connection connection, long resourceId, Instant from, Instant to) throws SQLException {
+        String sql = """
+                INSERT INTO slots (resource_id, starts_at, ends_at) VALUES (?, ?, ?)
+                ON CONFLICT (resource_id, starts_at) DO NOTHING
+                """;
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setLong(1, resourceId);
+            int inserted = 0;
+            for (Instant start = from; start.isBefore(to); start = start.plus(1, ChronoUnit.HOURS)) {
+                statement.setObject(2, start.atOffset(ZoneOffset.UTC));
+                statement.setObject(3, start.plus(1, ChronoUnit.HOURS).atOffset(ZoneOffset.UTC));
+                inserted += statement.executeUpdate();
+            }
+            return inserted;
+        }
+    }
+
+    @Override
     public Optional<Slot> findById(Connection connection, long id) throws SQLException {
         String sql = "SELECT id, resource_id, starts_at, ends_at FROM slots WHERE id = ?";
         return findOne(connection, id, sql);

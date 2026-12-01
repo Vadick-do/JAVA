@@ -14,4 +14,6 @@ public interface SlotRepository {
     Optional<Slot> findById(Connection connection, long id) throws SQLException;
 
     Optional<Slot> lockById(Connection connection, long id) throws SQLException;
+
+    int insertGrid(Connection connection, long resourceId, Instant from, Instant to) throws SQLException;
 }

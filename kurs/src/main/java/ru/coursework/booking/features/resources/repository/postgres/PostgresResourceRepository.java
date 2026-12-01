@@ -41,6 +41,50 @@ public final class PostgresResourceRepository implements ResourceRepository {
         return findOne(connection, id, sql);
     }
 
+    @Override
+    public Resource insert(Connection connection, String name, ResourceType type, int capacity) throws SQLException {
+        String sql = """
+                INSERT INTO resources (name, type, capacity) VALUES (?, ?, ?)
+                RETURNING id, name, type, capacity, active
+                """;
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, name);
+            statement.setString(2, type.name());
+            statement.setInt(3, capacity);
+            try (ResultSet rows = statement.executeQuery()) {
+                if (!rows.next()) {
+                    throw new SQLException("Добавленный ресурс не возвращён базой данных.");
+                }
+                return readResource(rows);
+            }
+        }
+    }
+
+    @Override
+    public Optional<Resource> updateDetails(Connection connection, long id, String name, int capacity) throws SQLException {
+        String sql = """
+                UPDATE resources SET name = ?, capacity = ? WHERE id = ?
+                RETURNING id, name, type, capacity, active
+                """;
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, name);
+            statement.setInt(2, capacity);
+            statement.setLong(3, id);
+            try (ResultSet rows = statement.executeQuery()) {
+                return rows.next() ? Optional.of(readResource(rows)) : Optional.empty();
+            }
+        }
+    }
+
+    @Override
+    public boolean deactivate(Connection connection, long id) throws SQLException {
+        String sql = "UPDATE resources SET active = FALSE WHERE id = ?";
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setLong(1, id);
+            return statement.executeUpdate() == 1;
+        }
+    }
+
     private Optional<Resource> findOne(Connection connection, long id, String sql) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setQueryTimeout(5);

@@ -2,6 +2,7 @@ package ru.coursework.booking.console;
 
 import ru.coursework.booking.core.domain.Booking;
 import ru.coursework.booking.core.domain.Resource;
+import ru.coursework.booking.core.domain.ResourceType;
 import ru.coursework.booking.core.domain.Slot;
 import ru.coursework.booking.core.logging.ApplicationLog;
 import ru.coursework.booking.features.bookings.service.BookingService;
@@ -44,6 +45,10 @@ public final class AdminConsole {
                         2. Свободные слоты
                         3. Последние брони
                         4. Подробности брони
+                        5. Создать ресурс
+                        6. Изменить название и вместимость
+                        7. Деактивировать ресурс
+                        8. Создать часовые слоты
                         0. Выход
                         """);
                 String choice = read("Выберите пункт: ");
@@ -53,10 +58,14 @@ public final class AdminConsole {
                         case "2" -> showSlots();
                         case "3" -> showBookings();
                         case "4" -> showBooking();
+                        case "5" -> change("Создание ресурса", this::createResource);
+                        case "6" -> change("Изменение ресурса", this::editResource);
+                        case "7" -> change("Деактивация ресурса", this::deactivateResource);
+                        case "8" -> change("Создание слотов", this::generateSlots);
                         case "0" -> {
                             return;
                         }
-                        default -> System.out.println("Выберите пункт от 0 до 4.");
+                        default -> System.out.println("Выберите пункт от 0 до 8.");
                     }
                 } catch (IllegalArgumentException | NoSuchElementException exception) {
                     System.out.println(exception.getMessage());
@@ -68,6 +77,87 @@ public final class AdminConsole {
         } catch (EOFException endOfInput) {
             return;
         }
+    }
+
+    private void change(String operation, AdminChange action) throws IOException {
+        try {
+            String result = action.run();
+            log.event(operation + ": " + result);
+            System.out.println(result);
+        } catch (IllegalArgumentException | NoSuchElementException exception) {
+            log.event(operation + ": отклонено. " + exception.getMessage());
+            System.out.println(exception.getMessage());
+        } catch (SQLException exception) {
+            log.error(operation + ": ошибка базы данных", exception);
+            System.out.println("Не удалось записать изменения в базу.");
+        } catch (EOFException exception) {
+            log.event(operation + ": действие отменено при завершении ввода.");
+            throw exception;
+        }
+    }
+
+    private String createResource() throws SQLException, IOException {
+        String name = read("Название: ");
+        ResourceType type = switch (read("Тип (1 — стол, 2 — переговорная): ")) {
+            case "1" -> ResourceType.TABLE;
+            case "2" -> ResourceType.MEETING_ROOM;
+            default -> throw new IllegalArgumentException("Выберите тип 1 или 2.");
+        };
+        Resource resource = resources.create(name, type, readCapacity());
+        return "Ресурс %d создан.".formatted(resource.getId());
+    }
+
+    private String editResource() throws SQLException, IOException {
+        long id = readResourceId();
+        String name = read("Новое название: ");
+        Resource resource = resources.updateDetails(id, name, readCapacity());
+        return "Ресурс %d обновлён.".formatted(resource.getId());
+    }
+
+    private String deactivateResource() throws SQLException, IOException {
+        Resource resource = readResource();
+        System.out.printf("Ресурс %d — %s. Существующие брони сохранятся.%n",
+                resource.getId(), display(resource.getName()));
+        if (!confirmed()) {
+            return "Действие отменено.";
+        }
+        resources.deactivate(resource.getId());
+        return "Ресурс %d неактивен.".formatted(resource.getId());
+    }
+
+    private String generateSlots() throws SQLException, IOException {
+        Resource resource = readResource();
+        if (!resource.isActive()) {
+            throw new IllegalArgumentException("Ресурс неактивен.");
+        }
+        System.out.println("Укажите часы по UTC, например 2026-12-01T09:00:00Z.");
+        Instant from = readTime("Начало: ");
+        Instant to = readTime("Конец: ");
+        int total = SlotService.gridSize(from, to);
+        System.out.printf("Ресурс %d — %s. Интервал UTC [%s, %s). Слотов в сетке: %d.%n",
+                resource.getId(), display(resource.getName()), from, to, total);
+        if (!confirmed()) {
+            return "Действие отменено.";
+        }
+        int inserted = slots.generate(resource.getId(), from, to);
+        return "Ресурс %d. Создано: %d, пропущено: %d.".formatted(resource.getId(), inserted, total - inserted);
+    }
+
+    private Resource readResource() throws SQLException, IOException {
+        return resources.findById(readResourceId())
+                .orElseThrow(() -> new NoSuchElementException("Ресурс не найден."));
+    }
+
+    private int readCapacity() throws IOException {
+        try {
+            return Integer.parseInt(read("Вместимость: "));
+        } catch (NumberFormatException exception) {
+            throw new IllegalArgumentException("Вместимость должна быть целым числом.");
+        }
+    }
+
+    private boolean confirmed() throws IOException {
+        return read("Подтвердить? [да/нет]: ").equalsIgnoreCase("да");
     }
 
     private void showResources() throws SQLException {
@@ -88,7 +178,7 @@ public final class AdminConsole {
         }
     }
 
-    private void showSlots() throws SQLException, IOException {
+    private long readResourceId() throws IOException {
         long resourceId;
         try {
             resourceId = Long.parseLong(read("ID ресурса: "));
@@ -98,6 +188,11 @@ public final class AdminConsole {
         if (resourceId <= 0) {
             throw new IllegalArgumentException("ID ресурса должен быть положительным целым числом.");
         }
+        return resourceId;
+    }
+
+    private void showSlots() throws SQLException, IOException {
+        long resourceId = readResourceId();
         System.out.println("Укажите диапазон до 7 суток по UTC, например 2026-12-01T09:00:00Z.");
         Instant from = readTime("Начало: ");
         Instant to = readTime("Конец: ");
@@ -173,5 +268,10 @@ public final class AdminConsole {
             throw new EOFException();
         }
         return line.strip();
+    }
+
+    @FunctionalInterface
+    private interface AdminChange {
+        String run() throws IOException, SQLException;
     }
 }

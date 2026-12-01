@@ -11,6 +11,18 @@ public final class Resource {
         if (id <= 0) {
             throw new IllegalArgumentException("ID ресурса должен быть положительным.");
         }
+        String normalizedName = validateDetails(name, capacity);
+        if (type == null) {
+            throw new IllegalArgumentException("Тип ресурса должен быть указан.");
+        }
+        this.id = id;
+        this.name = normalizedName;
+        this.type = type;
+        this.capacity = capacity;
+        this.active = active;
+    }
+
+    public static String validateDetails(String name, int capacity) {
         if (name == null || name.isBlank()) {
             throw new IllegalArgumentException("Название ресурса не должно быть пустым.");
         }
@@ -18,17 +30,13 @@ public final class Resource {
         if (normalizedName.codePointCount(0, normalizedName.length()) > 100) {
             throw new IllegalArgumentException("Название ресурса должно содержать не более 100 символов.");
         }
-        if (type == null) {
-            throw new IllegalArgumentException("Тип ресурса должен быть указан.");
+        if (normalizedName.indexOf('\0') >= 0) {
+            throw new IllegalArgumentException("Название ресурса содержит недопустимый символ.");
         }
         if (capacity <= 0) {
             throw new IllegalArgumentException("Вместимость ресурса должна быть положительной.");
         }
-        this.id = id;
-        this.name = normalizedName;
-        this.type = type;
-        this.capacity = capacity;
-        this.active = active;
+        return normalizedName;
     }
 
     public long getId() {

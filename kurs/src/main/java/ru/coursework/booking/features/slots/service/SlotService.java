@@ -10,6 +10,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.NoSuchElementException;
 
@@ -28,9 +29,59 @@ public final class SlotService {
     }
 
     public List<Slot> findAvailable(long resourceId, Instant from, Instant to) throws SQLException {
+        validateResourceId(resourceId);
+        validateRange(from, to);
+        try (Connection connection = connections.open()) {
+            Resource resource = resources.findById(connection, resourceId)
+                    .orElseThrow(() -> new NoSuchElementException("Ресурс не найден."));
+            if (!resource.isActive()) {
+                return List.of();
+            }
+            return slots.findAvailable(connection, resourceId, from, to);
+        }
+    }
+
+    public static int gridSize(Instant from, Instant to) {
+        validateRange(from, to);
+        if (!from.equals(from.truncatedTo(ChronoUnit.HOURS)) || !to.equals(to.truncatedTo(ChronoUnit.HOURS))) {
+            throw new IllegalArgumentException("Начало и конец сетки должны быть на границе часа UTC.");
+        }
+        return (int) ChronoUnit.HOURS.between(from, to);
+    }
+
+    public int generate(long resourceId, Instant from, Instant to) throws SQLException {
+        validateResourceId(resourceId);
+        gridSize(from, to);
+        try (Connection connection = connections.open()) {
+            connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+            connection.setAutoCommit(false);
+            try {
+                Resource resource = resources.lockById(connection, resourceId)
+                        .orElseThrow(() -> new NoSuchElementException("Ресурс не найден."));
+                if (!resource.isActive()) {
+                    throw new IllegalArgumentException("Ресурс неактивен.");
+                }
+                int inserted = slots.insertGrid(connection, resourceId, from, to);
+                connection.commit();
+                return inserted;
+            } catch (SQLException | RuntimeException error) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackError) {
+                    error.addSuppressed(rollbackError);
+                }
+                throw error;
+            }
+        }
+    }
+
+    private void validateResourceId(long resourceId) {
         if (resourceId <= 0) {
             throw new IllegalArgumentException("ID ресурса должен быть положительным.");
         }
+    }
+
+    private static void validateRange(Instant from, Instant to) {
         if (from == null || to == null) {
             throw new IllegalArgumentException("Укажите начало и конец диапазона.");
         }
@@ -42,14 +93,6 @@ public final class SlotService {
         }
         if (Duration.between(from, to).compareTo(Duration.ofDays(7)) > 0) {
             throw new IllegalArgumentException("Диапазон не должен превышать 7 суток.");
-        }
-        try (Connection connection = connections.open()) {
-            Resource resource = resources.findById(connection, resourceId)
-                    .orElseThrow(() -> new NoSuchElementException("Ресурс не найден."));
-            if (!resource.isActive()) {
-                return List.of();
-            }
-            return slots.findAvailable(connection, resourceId, from, to);
         }
     }
 }
