@@ -36,7 +36,6 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
@@ -274,6 +273,35 @@ class BookingServiceIT {
         assertEquals("HOLD", readStatus(expired));
         assertFalse(recent.stream().anyMatch(booking -> booking.getId().equals(oldest)));
         assertEquals(oldest, service.findById(oldest).getId());
+    }
+
+    @Test
+    void filtersRecentBookingsByResourceAndEffectiveStatusBeforeLimit() throws SQLException {
+        UUID overdue;
+        UUID started;
+        UUID storedExpired;
+        try (Connection connection = connections.open()) {
+            Instant now = bookings.currentTime(connection);
+            overdue = insertBooking(connection, 1, "HOLD", now.minusSeconds(700));
+            started = insertBooking(connection, 4, "HOLD", now.minusSeconds(60));
+            storedExpired = insertBooking(connection, 6, "EXPIRED", now.minusSeconds(800));
+            for (int index = 0; index < 50; index++) {
+                insertBooking(connection, 6, "CANCELLED", now.minusSeconds(10 + index));
+            }
+        }
+        Booking active = service.createHold(2);
+        assertEquals(List.of(active.getId(), started, overdue),
+                service.findRecent(7L, null).stream().map(Booking::getId).toList());
+        assertEquals(List.of(started, overdue),
+                service.findRecent(7L, BookingStatus.EXPIRED).stream().map(Booking::getId).toList());
+        assertEquals(List.of(started, overdue, storedExpired),
+                service.findRecent(null, BookingStatus.EXPIRED).stream().map(Booking::getId).toList());
+        assertEquals(List.of(active.getId()),
+                service.findRecent(null, BookingStatus.HOLD).stream().map(Booking::getId).toList());
+        assertTrue(service.findRecent(8L, BookingStatus.HOLD).isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> service.findRecent(0L, null));
+        assertEquals("HOLD", readStatus(started));
+        assertEquals("HOLD", readStatus(overdue));
     }
 
     @ParameterizedTest

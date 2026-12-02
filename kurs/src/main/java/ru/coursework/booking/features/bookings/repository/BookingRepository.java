@@ -1,6 +1,7 @@
 package ru.coursework.booking.features.bookings.repository;
 
 import ru.coursework.booking.core.domain.Booking;
+import ru.coursework.booking.core.domain.BookingStatus;
 
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -14,7 +15,8 @@ public interface BookingRepository {
 
     Optional<Booking> findById(Connection connection, UUID id) throws SQLException;
 
-    List<Booking> findRecent(Connection connection, int limit) throws SQLException;
+    List<Booking> findRecent(Connection connection, Long resourceId, BookingStatus status, int limit)
+            throws SQLException;
 
     List<ExpiredHoldCandidate> findExpiredHoldCandidates(Connection connection, int limit) throws SQLException;
 

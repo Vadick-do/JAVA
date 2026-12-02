@@ -1,6 +1,7 @@
 package ru.coursework.booking.console;
 
 import ru.coursework.booking.core.domain.Booking;
+import ru.coursework.booking.core.domain.BookingStatus;
 import ru.coursework.booking.core.domain.Resource;
 import ru.coursework.booking.core.domain.ResourceType;
 import ru.coursework.booking.core.domain.Slot;
@@ -18,6 +19,7 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.List;
+import java.util.Locale;
 import java.util.NoSuchElementException;
 import java.util.UUID;
 
@@ -49,6 +51,10 @@ public final class AdminConsole {
                         6. Изменить название и вместимость
                         7. Деактивировать ресурс
                         8. Создать часовые слоты
+                        9. Фильтры броней
+                        10. Создать холд
+                        11. Подтвердить холд
+                        12. Отменить бронь
                         0. Выход
                         """);
                 String choice = read("Выберите пункт: ");
@@ -56,16 +62,20 @@ public final class AdminConsole {
                     switch (choice) {
                         case "1" -> showResources();
                         case "2" -> showSlots();
-                        case "3" -> showBookings();
+                        case "3" -> showBookings(bookings.findRecent());
                         case "4" -> showBooking();
                         case "5" -> change("Создание ресурса", this::createResource);
                         case "6" -> change("Изменение ресурса", this::editResource);
                         case "7" -> change("Деактивация ресурса", this::deactivateResource);
                         case "8" -> change("Создание слотов", this::generateSlots);
+                        case "9" -> showFilteredBookings();
+                        case "10" -> change("Создание холда", this::createHold);
+                        case "11" -> change("Подтверждение брони", this::confirmBooking);
+                        case "12" -> change("Отмена брони", this::cancelBooking);
                         case "0" -> {
                             return;
                         }
-                        default -> System.out.println("Выберите пункт от 0 до 8.");
+                        default -> System.out.println("Выберите пункт от 0 до 12.");
                     }
                 } catch (IllegalArgumentException | NoSuchElementException exception) {
                     System.out.println(exception.getMessage());
@@ -84,7 +94,7 @@ public final class AdminConsole {
             String result = action.run();
             log.event(operation + ": " + result);
             System.out.println(result);
-        } catch (IllegalArgumentException | NoSuchElementException exception) {
+        } catch (IllegalArgumentException | IllegalStateException | NoSuchElementException exception) {
             log.event(operation + ": отклонено. " + exception.getMessage());
             System.out.println(exception.getMessage());
         } catch (SQLException exception) {
@@ -179,16 +189,21 @@ public final class AdminConsole {
     }
 
     private long readResourceId() throws IOException {
-        long resourceId;
+        return positiveId(read("ID ресурса: "), "ресурса");
+    }
+
+    private long positiveId(String value, String entity) {
+        String message = "ID " + entity + " должен быть положительным целым числом.";
+        long id;
         try {
-            resourceId = Long.parseLong(read("ID ресурса: "));
+            id = Long.parseLong(value);
         } catch (NumberFormatException exception) {
-            throw new IllegalArgumentException("ID ресурса должен быть положительным целым числом.");
+            throw new IllegalArgumentException(message);
         }
-        if (resourceId <= 0) {
-            throw new IllegalArgumentException("ID ресурса должен быть положительным целым числом.");
+        if (id <= 0) {
+            throw new IllegalArgumentException(message);
         }
-        return resourceId;
+        return id;
     }
 
     private void showSlots() throws SQLException, IOException {
@@ -208,20 +223,51 @@ public final class AdminConsole {
         }
     }
 
-    private void showBookings() throws SQLException {
-        List<Booking> result = bookings.findRecent();
+    private void showFilteredBookings() throws IOException, SQLException {
+        String resource = read("ID ресурса (Enter — все): ");
+        Long resourceId = resource.isEmpty() ? null : positiveId(resource, "ресурса");
+        String statusText = read("Статус (HOLD, CONFIRMED, CANCELLED, EXPIRED; Enter — все): ");
+        BookingStatus status;
+        try {
+            status = statusText.isEmpty() ? null : BookingStatus.valueOf(statusText.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException exception) {
+            throw new IllegalArgumentException("Укажите HOLD, CONFIRMED, CANCELLED или EXPIRED.");
+        }
+        showBookings(bookings.findRecent(resourceId, status));
+    }
+
+    private void showBookings(List<Booking> result) {
         if (result.isEmpty()) {
             System.out.println("Броней нет.");
             return;
         }
-        String format = "%-36s %-19s %-10s %s%n";
-        System.out.printf(format, "UUID брони", "ID слота", "Статус", "Создана (UTC)");
+        String format = "%-36s %-19s %-19s %-10s %s%n";
+        System.out.printf(format, "UUID брони", "ID ресурса", "ID слота", "Статус", "Создана (UTC)");
         for (Booking booking : result) {
-            System.out.printf(format, booking.getId(), booking.getSlotId(), booking.getStatus(), booking.getCreatedAt());
+            System.out.printf(format, booking.getId(), booking.getResourceId(), booking.getSlotId(),
+                    booking.getStatus(), booking.getCreatedAt());
         }
     }
 
     private void showBooking() throws SQLException, IOException {
+        Booking booking = bookings.findById(readBookingId());
+        System.out.printf("""
+                UUID брони: %s
+                ID ресурса: %s
+                ID слота: %s
+                Статус: %s
+                Создана (UTC): %s
+                Срок холда (UTC): %s
+                Подтверждена (UTC): %s
+                Отменена (UTC): %s
+                Клиент: %s
+                Контакт: %s
+                """, booking.getId(), booking.getResourceId(), booking.getSlotId(), booking.getStatus(),
+                booking.getCreatedAt(), booking.getExpiresAt(), display(booking.getConfirmedAt()),
+                display(booking.getCancelledAt()), display(booking.getCustomerName()), display(booking.getCustomerContact()));
+    }
+
+    private UUID readBookingId() throws IOException {
         String value = read("UUID брони: ");
         UUID id;
         try {
@@ -232,20 +278,30 @@ public final class AdminConsole {
         if (!id.toString().equalsIgnoreCase(value)) {
             throw new IllegalArgumentException("Укажите UUID брони целиком.");
         }
-        Booking booking = bookings.findById(id);
-        System.out.printf("""
-                UUID брони: %s
-                ID слота: %s
-                Статус: %s
-                Создана (UTC): %s
-                Срок холда (UTC): %s
-                Подтверждена (UTC): %s
-                Отменена (UTC): %s
-                Клиент: %s
-                Контакт: %s
-                """, booking.getId(), booking.getSlotId(), booking.getStatus(), booking.getCreatedAt(),
-                booking.getExpiresAt(), display(booking.getConfirmedAt()), display(booking.getCancelledAt()),
-                display(booking.getCustomerName()), display(booking.getCustomerContact()));
+        return id;
+    }
+
+    private String createHold() throws SQLException, IOException {
+        long slotId = positiveId(read("ID слота: "), "слота");
+        Booking booking = bookings.createHold(slotId);
+        return "Холд %s создан. Срок холда (UTC): %s.".formatted(booking.getId(), booking.getExpiresAt());
+    }
+
+    private String confirmBooking() throws SQLException, IOException {
+        UUID id = readBookingId();
+        String name = read("Имя клиента: ");
+        String contact = read("Контакт клиента: ");
+        Booking booking = bookings.confirmBooking(id, name, contact);
+        return "Бронь %s подтверждена.".formatted(booking.getId());
+    }
+
+    private String cancelBooking() throws SQLException, IOException {
+        UUID id = readBookingId();
+        Booking booking = bookings.cancelBooking(id);
+        if (booking.getStatus() == BookingStatus.EXPIRED) {
+            return "Бронь %s: срок холда истёк (EXPIRED).".formatted(booking.getId());
+        }
+        return "Бронь %s имеет статус CANCELLED.".formatted(booking.getId());
     }
 
     private String display(Object value) {

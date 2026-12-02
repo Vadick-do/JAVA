@@ -13,7 +13,6 @@ import ru.coursework.booking.features.slots.repository.SlotRepository;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.UUID;
@@ -136,14 +135,15 @@ public final class BookingService {
     }
 
     public List<Booking> findRecent() throws SQLException {
+        return findRecent(null, null);
+    }
+
+    public List<Booking> findRecent(Long resourceId, BookingStatus status) throws SQLException {
+        if (resourceId != null && resourceId <= 0) {
+            throw new IllegalArgumentException("ID ресурса должен быть положительным.");
+        }
         try (Connection connection = connections.open()) {
-            List<Booking> recent = bookings.findRecent(connection, RECENT_BOOKING_LIMIT);
-            Instant now = bookings.currentTime(connection);
-            List<Booking> result = new ArrayList<>(recent.size());
-            for (Booking booking : recent) {
-                result.add(booking.expire(now));
-            }
-            return result;
+            return bookings.findRecent(connection, resourceId, status, RECENT_BOOKING_LIMIT);
         }
     }
 

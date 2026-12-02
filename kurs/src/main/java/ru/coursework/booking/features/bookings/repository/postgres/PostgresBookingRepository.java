@@ -9,6 +9,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Types;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -33,31 +34,47 @@ public final class PostgresBookingRepository implements BookingRepository {
                 if (!rows.next()) {
                     return Optional.empty();
                 }
-                return Optional.of(readBooking(rows));
+                return Optional.of(readBooking(rows, "status"));
             }
         }
     }
 
     @Override
-    public List<Booking> findRecent(Connection connection, int limit) throws SQLException {
-        String sql = SELECT_BOOKINGS + "ORDER BY b.created_at DESC, b.id DESC LIMIT ?";
+    public List<Booking> findRecent(Connection connection, Long resourceId, BookingStatus status, int limit)
+            throws SQLException {
+        String sql = """
+                WITH stored AS (%s), effective AS (
+                    SELECT stored.*,
+                           CASE WHEN status = 'HOLD'
+                                     AND (expires_at <= statement_timestamp() OR starts_at <= statement_timestamp())
+                                THEN 'EXPIRED' ELSE status END AS effective_status
+                    FROM stored
+                    WHERE resource_id = COALESCE(?, resource_id)
+                )
+                SELECT * FROM effective
+                WHERE effective_status = COALESCE(?, effective_status)
+                ORDER BY created_at DESC, id DESC
+                LIMIT ?
+                """.formatted(SELECT_BOOKINGS);
         List<Booking> bookings = new ArrayList<>();
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setQueryTimeout(5);
-            statement.setInt(1, limit);
+            statement.setObject(1, resourceId, Types.BIGINT);
+            statement.setString(2, status == null ? null : status.name());
+            statement.setInt(3, limit);
             try (ResultSet rows = statement.executeQuery()) {
                 while (rows.next()) {
-                    bookings.add(readBooking(rows));
+                    bookings.add(readBooking(rows, "effective_status"));
                 }
             }
         }
         return bookings;
     }
 
-    private Booking readBooking(ResultSet rows) throws SQLException {
+    private Booking readBooking(ResultSet rows, String statusColumn) throws SQLException {
         Slot slot = new Slot(rows.getLong("slot_id"), rows.getLong("resource_id"),
                 readInstant(rows, "starts_at"), readInstant(rows, "ends_at"));
-        return Booking.restore(rows.getObject("id", UUID.class), slot, BookingStatus.valueOf(rows.getString("status")),
+        return Booking.restore(rows.getObject("id", UUID.class), slot, BookingStatus.valueOf(rows.getString(statusColumn)),
                 readInstant(rows, "created_at"), readInstant(rows, "expires_at"),
                 rows.getString("customer_name"), rows.getString("customer_contact"),
                 readInstant(rows, "confirmed_at"), readInstant(rows, "cancelled_at"));

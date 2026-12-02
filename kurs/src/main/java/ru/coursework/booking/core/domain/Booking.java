@@ -153,6 +153,10 @@ public final class Booking {
         return slot.getId();
     }
 
+    public long getResourceId() {
+        return slot.getResourceId();
+    }
+
     public BookingStatus getStatus() {
         return status;
     }
