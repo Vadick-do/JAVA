@@ -105,6 +105,30 @@
                         </manifest>
                     </archive>
                 </configuration>
+                <executions>
+                    <execution>
+                        <id>client-jar</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>jar</goal>
+                        </goals>
+                        <configuration combine.self="override">
+                            <classifier>client</classifier>
+                            <outputDirectory>${project.build.directory}/client</outputDirectory>
+                            <includes>
+                                <include>ru/coursework/booking/client/**</include>
+                            </includes>
+                            <archive>
+                                <manifest>
+                                    <mainClass>ru.coursework.booking.client.ClientApplication</mainClass>
+                                </manifest>
+                                <manifestEntries>
+                                    <Class-Path>dependency/jackson-annotations.jar dependency/jackson-core.jar dependency/jackson-databind.jar dependency/jackson-datatype-jsr310.jar</Class-Path>
+                                </manifestEntries>
+                            </archive>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -118,6 +142,18 @@
                         </goals>
                         <configuration>
                             <includeScope>runtime</includeScope>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>copy-client-dependencies</id>
+                        <phase>prepare-package</phase>
+                        <goals>
+                            <goal>copy-dependencies</goal>
+                        </goals>
+                        <configuration>
+                            <includeArtifactIds>jackson-annotations,jackson-core,jackson-databind,jackson-datatype-jsr310</includeArtifactIds>
+                            <outputDirectory>${project.build.directory}/client/dependency</outputDirectory>
+                            <stripVersion>true</stripVersion>
                         </configuration>
                     </execution>
                 </executions>

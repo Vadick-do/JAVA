@@ -34,6 +34,16 @@ services:
           create_host_path: false
     command: ["--config", "/app/application.properties"]
 
+  client:
+    profiles: [client]
+    build:
+      context: .
+      target: client
+    environment:
+      BOOKING_SERVER_URL: ${BOOKING_SERVER_URL:-http://app:${HTTP_CONTAINER_PORT:-8080}}
+      CLIENT_CONNECT_TIMEOUT_MS: ${CLIENT_CONNECT_TIMEOUT_MS:-1500}
+      CLIENT_REQUEST_TIMEOUT_MS: ${CLIENT_REQUEST_TIMEOUT_MS:-3000}
+
   postgres:
     image: postgres:18.6
     environment:
