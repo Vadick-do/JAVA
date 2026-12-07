@@ -1,5 +1,7 @@
 package lab4;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Scanner;
 
@@ -14,7 +16,7 @@ public class lab4 {
         cams.add(new Smartphone("IPhone 15 Pro", 48.0, 5120.0, false, 1.0));
 
         boolean isRunning = true;
-        String dataFileName = "lab4/devices.txt";
+        String dataFileName = Files.isRegularFile(Path.of("devices.txt")) ? "devices.txt" : "lab4/devices.txt";
         while (isRunning) {
             System.out.println("\n--- МЕНЮ ---");
             System.out.println("0. Выход");

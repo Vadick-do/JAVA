@@ -39,7 +39,11 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -253,11 +257,25 @@ class BookingHttpIT {
                 CUSTOMER.replace("Анна", " "), CUSTOMER.replace("Анна", "я".repeat(101)),
                 CUSTOMER.replace("anna@example.test", "я".repeat(201)),
                 CUSTOMER.replace("Анна", "\\u0000"), CUSTOMER + " {}",
+                CUSTOMER.replace("Анна", "\\ud800"),
+                CUSTOMER.replace("anna@example.test", "\\udc00"),
+                CUSTOMER.replace("Анна", "\\u00a0"),
                 CUSTOMER.replace("}", ",\"customerName\":\"Анна\"}"),
                 CUSTOMER.replace("}", ",\"slotId\":1}")}) {
             assertError(confirm(id, body), 400, "INVALID_REQUEST");
         }
         assertStoredStatus(id, "HOLD");
+    }
+
+    @Test
+    void readsAndCancelsAConfirmationWithAnOldBlankName() throws Exception {
+        UUID id = holdId(post("{\"slotId\":3000000000}"));
+        assertJsonStatus(confirm(id, CUSTOMER), 200);
+        executeSql("UPDATE bookings SET customer_name = chr(160) WHERE id = '" + id + "'");
+
+        assertEquals("\u00a0", readBooking(id).get("customerName").asText());
+        assertJsonStatus(cancel(id.toString()), 200);
+        assertStoredStatus(id, "CANCELLED");
     }
 
     @ParameterizedTest
@@ -351,6 +369,75 @@ class BookingHttpIT {
         assertJsonStatus(post("{\"slotId\":3000000000}"), 201);
     }
 
+    @Test
+    void twoHttpClientsCompeteForTheSameSlotAndCanKeepUsingTheServer() throws Exception {
+        long slotId = 3_000_000_000L;
+        List<HttpResponse<String>> responses = concurrentHolds(slotId, slotId);
+        assertEquals(List.of(201, 409), responses.stream().map(HttpResponse::statusCode).sorted().toList());
+        UUID id = holdId(responses.getFirst().statusCode() == 201 ? responses.getFirst() : responses.getLast());
+        assertError(responses.getFirst().statusCode() == 409 ? responses.getFirst() : responses.getLast(),
+                409, "BOOKING_CONFLICT");
+        assertSingleStoredHold(slotId, id);
+        assertEquals("HOLD", readBooking(id).get("status").asText());
+        assertJsonStatus(cancel(id.toString()), 200);
+        assertStoredStatus(id, "CANCELLED");
+        assertJsonStatus(post("{\"slotId\":" + slotId + "}"), 201);
+    }
+
+    @Test
+    void twoHttpClientsCanCreateHoldsOnDifferentResourcesConcurrently() throws Exception {
+        executeSql("UPDATE resources SET active = TRUE WHERE id = 2");
+        long firstSlot = 3_000_000_000L;
+        long secondSlot = 2;
+        List<HttpResponse<String>> responses = concurrentHolds(firstSlot, secondSlot);
+        UUID firstId = holdId(responses.getFirst());
+        UUID secondId = holdId(responses.getLast());
+        assertNotEquals(firstId, secondId);
+        assertSingleStoredHold(firstSlot, firstId);
+        assertSingleStoredHold(secondSlot, secondId);
+    }
+
+    private List<HttpResponse<String>> concurrentHolds(long firstSlot, long secondSlot) throws Exception {
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try (HttpClient other = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
+             var workers = Executors.newFixedThreadPool(2)) {
+            var first = workers.submit(() -> awaitAndPost(client, firstSlot, ready, start));
+            var second = workers.submit(() -> awaitAndPost(other, secondSlot, ready, start));
+            try {
+                assertTrue(ready.await(3, TimeUnit.SECONDS));
+            } finally {
+                start.countDown();
+            }
+            return List.of(first.get(8, TimeUnit.SECONDS), second.get(8, TimeUnit.SECONDS));
+        }
+    }
+
+    private HttpResponse<String> awaitAndPost(HttpClient transport, long slot, CountDownLatch ready,
+                                              CountDownLatch start) throws Exception {
+        ready.countDown();
+        assertTrue(start.await(3, TimeUnit.SECONDS));
+        return send(transport, "/api/v1/holds", "{\"slotId\":" + slot + "}");
+    }
+
+    private UUID holdId(HttpResponse<String> response) throws Exception {
+        assertJsonStatus(response, 201);
+        return UUID.fromString(JSON.readTree(response.body()).get("id").asText());
+    }
+
+    private void assertSingleStoredHold(long slot, UUID id) throws SQLException {
+        try (Connection connection = connections.open();
+             var statement = connection.prepareStatement("SELECT id, status FROM bookings WHERE slot_id = ?")) {
+            statement.setLong(1, slot);
+            try (var rows = statement.executeQuery()) {
+                assertTrue(rows.next());
+                assertEquals(id, rows.getObject(1, UUID.class));
+                assertEquals("HOLD", rows.getString(2));
+                assertTrue(!rows.next());
+            }
+        }
+    }
+
     private JsonNode readBooking(UUID id) throws Exception {
         HttpResponse<String> response = get("/api/v1/bookings/" + id);
         assertJsonStatus(response, 200);
@@ -379,6 +466,10 @@ class BookingHttpIT {
     }
 
     private HttpResponse<String> send(String path, String body) throws Exception {
+        return send(client, path, body);
+    }
+
+    private HttpResponse<String> send(HttpClient transport, String path, String body) throws Exception {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + path))
                 .timeout(Duration.ofSeconds(7));
         if (body == null) {
@@ -386,7 +477,7 @@ class BookingHttpIT {
         } else {
             request.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body));
         }
-        return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        return transport.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private void assertJsonStatus(HttpResponse<String> response, int status) {

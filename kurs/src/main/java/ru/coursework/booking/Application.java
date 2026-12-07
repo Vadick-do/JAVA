@@ -5,8 +5,8 @@ import ru.coursework.booking.background.ExpiredHoldCleanup;
 import ru.coursework.booking.console.AdminConsole;
 import ru.coursework.booking.core.config.AppConfig;
 import ru.coursework.booking.core.logging.ApplicationLog;
-import ru.coursework.booking.core.repository.postgres.MigrationRunner;
 import ru.coursework.booking.core.repository.postgres.ConnectionFactory;
+import ru.coursework.booking.core.repository.postgres.MigrationRunner;
 import ru.coursework.booking.core.transport.http.HttpServer;
 import ru.coursework.booking.features.bookings.repository.postgres.PostgresBookingRepository;
 import ru.coursework.booking.features.bookings.service.BookingService;
@@ -24,9 +24,11 @@ import java.nio.file.Path;
 public class Application {
     public static void main(String[] args) {
         boolean consoleMode = args.length == 3 && args[2].equals("--console");
-        if ((args.length != 2 && !consoleMode) || !args[0].equals("--config")) {
-            System.err.println("Использование: --config <путь к application.properties> [--console]");
+        boolean migrationMode = args.length == 3 && args[2].equals("--migrate");
+        if ((args.length != 2 && !consoleMode && !migrationMode) || !args[0].equals("--config")) {
+            System.err.println("Неверные аргументы сервера.");
             System.exit(1);
+            return;
         }
 
         AppConfig config;
@@ -42,9 +44,19 @@ public class Application {
             return;
         }
 
+        if (migrationMode) {
+            try {
+                migrate(config, ApplicationLog.CONSOLE_ONLY);
+            } catch (RuntimeException exception) {
+                ApplicationLog.CONSOLE_ONLY.error("Не удалось применить миграции PostgreSQL", exception);
+                System.exit(1);
+            }
+            return;
+        }
+
         ApplicationLog log;
         try {
-            log = ApplicationLog.open(config.getLogSettings());
+            log = ApplicationLog.open(config.getLogSettings(), consoleMode ? "admin-" : "");
         } catch (IOException | SecurityException exception) {
             System.err.println("Не удалось открыть файлы журнала, тип=" + exception.getClass().getSimpleName());
             System.exit(1);
@@ -52,17 +64,22 @@ public class Application {
         }
         try {
             start(config, log, consoleMode);
-        } catch (RuntimeException exception) {
+        } catch (IOException | RuntimeException exception) {
             try (log) {
-                log.error("Не удалось запустить сервер", exception);
+                log.error(consoleMode ? "Ошибка административной консоли" : "Не удалось запустить сервер", exception);
             }
             System.exit(1);
+            return;
+        }
+        if (consoleMode) {
+            log.close();
         }
     }
 
-    private static void start(AppConfig config, ApplicationLog log, boolean consoleMode) {
-        int appliedMigrations = new MigrationRunner(config).migrate();
-        log.event("Схема PostgreSQL готова. Применено миграций: " + appliedMigrations + ".");
+    private static void start(AppConfig config, ApplicationLog log, boolean consoleMode) throws IOException {
+        if (!consoleMode && !"false".equalsIgnoreCase(System.getenv("APP_RUN_MIGRATIONS"))) {
+            migrate(config, log);
+        }
         ConnectionFactory connections = new ConnectionFactory(config);
         PostgresResourceRepository resourceRepository = new PostgresResourceRepository();
         ResourceService resources = new ResourceService(connections, resourceRepository);
@@ -70,6 +87,11 @@ public class Application {
         SlotService slots = new SlotService(connections, resourceRepository, slotRepository);
         BookingService bookings = new BookingService(connections, resourceRepository, slotRepository,
                 new PostgresBookingRepository());
+        if (consoleMode) {
+            new AdminConsole(resources, slots, bookings, log).run();
+            return;
+        }
+
         Javalin server = HttpServer.create(new ResourceHandler(resources), new SlotHandler(slots),
                 new BookingHandler(bookings), log);
         ExpiredHoldCleanup cleanup = new ExpiredHoldCleanup(log);
@@ -89,15 +111,11 @@ public class Application {
             }
             throw exception;
         }
-        if (consoleMode) {
-            try {
-                new AdminConsole(resources, slots, bookings, log).run();
-            } catch (IOException | RuntimeException exception) {
-                log.error("Ошибка административной консоли", exception);
-                System.exit(1);
-            }
-            System.exit(0);
-        }
+    }
+
+    private static void migrate(AppConfig config, ApplicationLog log) {
+        int appliedMigrations = new MigrationRunner(config).migrate();
+        log.event("Схема PostgreSQL готова. Применено миграций: " + appliedMigrations + ".");
     }
 
     private static void stop(Javalin server, ExpiredHoldCleanup cleanup) {

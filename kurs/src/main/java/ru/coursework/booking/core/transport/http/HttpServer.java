@@ -6,7 +6,6 @@ import io.javalin.Javalin;
 import io.javalin.http.Context;
 import io.javalin.http.HandlerType;
 import io.javalin.http.HttpResponseException;
-import io.javalin.http.staticfiles.Location;
 import io.javalin.json.JavalinJackson;
 import io.javalin.router.Endpoint;
 import ru.coursework.booking.core.logging.ApplicationLog;
@@ -33,14 +32,7 @@ public final class HttpServer {
                 mapper.enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
                 mapper.enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY);
             }));
-            config.staticFiles.add(files -> {
-                files.hostedPath = "/swagger/assets";
-                files.directory = "/META-INF/resources/webjars/swagger-ui/5.36.0";
-                files.location = Location.CLASSPATH;
-            });
             config.routes.get("/health", context -> context.json(Map.of("status", "UP")));
-            config.routes.get("/swagger", context ->
-                    serveResource(context, "/swagger.html", "text/html; charset=utf-8"));
             config.routes.get("/booking-api.yaml", context ->
                     serveResource(context, "/booking-api.yaml", "application/yaml"));
             config.routes.get("/api/v1/resources", resources::findAll);
@@ -64,6 +56,8 @@ public final class HttpServer {
                 } else if (exception.getStatus() == 409) {
                     code = "BOOKING_CONFLICT";
                     message = "Слот недоступен для создания холда.";
+                } else if (exception.getStatus() == 413) {
+                    message = "Тело запроса больше 1 000 000 байт.";
                 }
                 context.status(exception.getStatus()).json(new ErrorResponse(code, message));
             });

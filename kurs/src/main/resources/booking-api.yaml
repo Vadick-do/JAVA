@@ -2,7 +2,6 @@ openapi: 3.0.3
 info:
   title: API бронирования ресурсов
   version: '1.0'
-  description: Чтение ресурсов и свободных слотов, создание, подтверждение и отмена брони.
 servers:
   - url: /
 tags:
@@ -15,7 +14,6 @@ paths:
       tags: [Сервер]
       operationId: getHealth
       summary: Проверка доступности HTTP-сервера
-      description: Отвечает без обращения к базе данных.
       responses:
         '200':
           description: HTTP-сервер доступен.
@@ -28,10 +26,9 @@ paths:
       tags: [Ресурсы]
       operationId: listResources
       summary: Список активных ресурсов
-      description: Ресурсы отсортированы по возрастанию идентификатора.
       responses:
         '200':
-          description: Массив активных ресурсов. Если их нет, возвращается пустой массив.
+          description: Массив активных ресурсов.
           content:
             application/json:
               schema:
@@ -67,32 +64,22 @@ paths:
       tags: [Ресурсы]
       operationId: listAvailableSlots
       summary: Свободные слоты ресурса
-      description: >
-        Каждый параметр from и to передаётся ровно один раз. Границы сравниваются после
-        перевода в UTC и должны попадать в годы от 0001 до 9999 включительно
-        (от 0001-01-01T00:00:00Z включительно до +10000-01-01T00:00:00Z строго).
-        Начало диапазона должно быть раньше конца, длительность не больше 7 суток.
-        Любое нарушение даёт 400. Возвращаются будущие свободные слоты, у которых
-        startsAt >= from и endsAt <= to, в порядке начала, затем идентификатора.
-        Слот длится один час и начинается на границе часа по UTC.
-        Для неактивного ресурса возвращается пустой массив, для отсутствующего — 404.
+      description: Период до 7 суток. В результат входят будущие свободные слоты целиком внутри периода.
       parameters:
         - name: from
           in: query
+          description: Начало периода в ISO 8601 с часовым поясом.
           required: true
-          description: Нижняя граница начала слота. Укажите дату и время с Z или числовым смещением.
           schema:
             type: string
             format: date-time
-          example: '2026-12-01T09:00:00Z'
         - name: to
           in: query
+          description: Конец периода в ISO 8601 с часовым поясом.
           required: true
-          description: Верхняя граница конца слота. Укажите дату и время с Z или числовым смещением.
           schema:
             type: string
             format: date-time
-          example: '2026-12-01T12:00:00Z'
       responses:
         '200':
           description: Массив свободных слотов.
@@ -113,17 +100,13 @@ paths:
       tags: [Брони]
       operationId: createHold
       summary: Временно удержать свободный слот
-      description: >
-        Возвращает бронь в статусе HOLD. Поле expiresAt равно createdAt плюс 10 минут.
-        Удержание действует до expiresAt или начала слота, в зависимости от того, что наступит раньше.
+      description: Холд действует 10 минут или до начала слота, если оно наступит раньше.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/CreateHoldRequest'
-            example:
-              slotId: 42
       responses:
         '201':
           description: Холд создан.
@@ -131,35 +114,23 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BookingResponse'
-              example:
-                id: '123e4567-e89b-42d3-a456-426614174000'
-                slotId: 42
-                status: HOLD
-                createdAt: '2026-12-01T08:45:00Z'
-                expiresAt: '2026-12-01T08:55:00Z'
-                customerName: null
-                customerContact: null
-                confirmedAt: null
-                cancelledAt: null
         '400':
           $ref: '#/components/responses/InvalidRequest'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: Слот занят, уже начался или принадлежит неактивному ресурсу.
+          description: Конфликт создания холда.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
               examples:
-                bookingConflict:
-                  value:
-                    code: BOOKING_CONFLICT
-                    message: Слот недоступен для создания холда.
-                resourceInactive:
-                  value:
-                    code: RESOURCE_INACTIVE
-                    message: Ресурс неактивен.
+                taken:
+                  summary: Слот занят или уже начался
+                  value: {code: BOOKING_CONFLICT, message: Слот недоступен для создания холда.}
+                inactive:
+                  summary: Ресурс неактивен
+                  value: {code: RESOURCE_INACTIVE, message: Ресурс неактивен.}
         '413':
           $ref: '#/components/responses/ContentTooLarge'
         '500':
@@ -171,10 +142,9 @@ paths:
       tags: [Брони]
       operationId: getBooking
       summary: Прочитать бронь по UUID
-      description: Может вернуть EXPIRED сразу после истечения холда, даже до фонового обновления записи.
       responses:
         '200':
-          description: Бронь с фактическим статусом на момент чтения.
+          description: Текущее состояние брони.
           content:
             application/json:
               schema:
@@ -192,19 +162,13 @@ paths:
       tags: [Брони]
       operationId: confirmBooking
       summary: Подтвердить действующий холд
-      description: >
-        Повтор с теми же данными после удаления пробелов по краям возвращает существующую
-        CONFIRMED без изменения времени подтверждения. Другие данные при повторе,
-        отменённая бронь или истёкший холд дают 409 BOOKING_CONFLICT.
+      description: Повтор с теми же данными возвращает подтверждённую бронь.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/ConfirmBookingRequest'
-            example:
-              customerName: Анна
-              customerContact: anna@example.com
       responses:
         '200':
           description: Бронь подтверждена.
@@ -212,29 +176,17 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BookingResponse'
-              example:
-                id: '123e4567-e89b-42d3-a456-426614174000'
-                slotId: 42
-                status: CONFIRMED
-                createdAt: '2026-12-01T08:45:00Z'
-                expiresAt: '2026-12-01T08:55:00Z'
-                customerName: Анна
-                customerContact: anna@example.com
-                confirmedAt: '2026-12-01T08:47:00Z'
-                cancelledAt: null
         '400':
           $ref: '#/components/responses/InvalidRequest'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: Текущее состояние брони или отличающиеся данные клиента не позволяют подтвердить бронь.
+          description: Конфликт подтверждения.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-              example:
-                code: BOOKING_CONFLICT
-                message: Подтверждение брони невозможно.
+              example: {code: BOOKING_CONFLICT, message: Подтверждение брони невозможно.}
         '413':
           $ref: '#/components/responses/ContentTooLarge'
         '500':
@@ -246,10 +198,7 @@ paths:
       tags: [Брони]
       operationId: cancelBooking
       summary: Отменить бронь
-      description: >
-        Запрос без тела. Действующий HOLD или CONFIRMED переходит в CANCELLED.
-        Истёкший холд возвращается как EXPIRED. Повторная отмена сохраняет итоговый
-        статус и существующие даты. Данные подтверждения сохраняются.
+      description: Отмена освобождает слот. История брони сохраняется.
       responses:
         '200':
           description: Бронь в статусе CANCELLED или EXPIRED.
@@ -257,16 +206,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BookingResponse'
-              example:
-                id: '123e4567-e89b-42d3-a456-426614174000'
-                slotId: 42
-                status: CANCELLED
-                createdAt: '2026-12-01T08:45:00Z'
-                expiresAt: '2026-12-01T08:55:00Z'
-                customerName: Анна
-                customerContact: anna@example.com
-                confirmedAt: '2026-12-01T08:47:00Z'
-                cancelledAt: '2026-12-01T08:50:00Z'
         '400':
           $ref: '#/components/responses/InvalidRequest'
         '404':
@@ -279,24 +218,21 @@ components:
       name: id
       in: path
       required: true
-      description: Идентификатор ресурса.
       schema:
         $ref: '#/components/schemas/PositiveId'
-      example: 7
     BookingId:
       name: id
       in: path
       required: true
-      description: UUID брони в форме из 36 символов с дефисами. Регистр букв не имеет значения.
       schema:
         $ref: '#/components/schemas/BookingUuid'
-      example: '123e4567-e89b-42d3-a456-426614174000'
   schemas:
     PositiveId:
       type: integer
       format: int64
       minimum: 1
       maximum: 9223372036854775807
+      example: 1
     BookingUuid:
       type: string
       format: uuid
@@ -327,12 +263,6 @@ components:
           minimum: 1
         active:
           type: boolean
-      example:
-        id: 7
-        name: Стол у окна
-        type: TABLE
-        capacity: 4
-        active: true
     SlotResponse:
       type: object
       required: [id, resourceId, startsAt, endsAt]
@@ -344,20 +274,14 @@ components:
         startsAt:
           type: string
           format: date-time
-          description: Начало слота в UTC.
         endsAt:
           type: string
           format: date-time
-          description: Конец слота в UTC.
-      example:
-        id: 42
-        resourceId: 7
-        startsAt: '2026-12-01T09:00:00Z'
-        endsAt: '2026-12-01T10:00:00Z'
     CreateHoldRequest:
       type: object
       additionalProperties: false
       required: [slotId]
+      example: {slotId: 1}
       properties:
         slotId:
           $ref: '#/components/schemas/PositiveId'
@@ -369,14 +293,26 @@ components:
         customerName:
           type: string
           minLength: 1
-          description: Имя длиной от 1 до 100 символов после удаления пробельных символов по краям. Нулевой символ запрещён.
+          description: До 100 символов после удаления пробелов по краям.
+          example: Анна
         customerContact:
           type: string
           minLength: 1
-          description: Контакт длиной от 1 до 200 символов после удаления пробельных символов по краям. Нулевой символ запрещён.
+          description: До 200 символов после удаления пробелов по краям.
+          example: anna@example.test
     BookingResponse:
       type: object
       required: [id, slotId, status, createdAt, expiresAt, customerName, customerContact, confirmedAt, cancelledAt]
+      example:
+        id: 3fa85f64-5717-4562-b3fc-2c963f66afa6
+        slotId: 1
+        status: HOLD
+        createdAt: '2030-07-01T10:00:00Z'
+        expiresAt: '2030-07-01T10:10:00Z'
+        customerName: null
+        customerContact: null
+        confirmedAt: null
+        cancelledAt: null
       properties:
         id:
           $ref: '#/components/schemas/BookingUuid'
@@ -388,33 +324,27 @@ components:
         createdAt:
           type: string
           format: date-time
-          description: Время создания в UTC.
         expiresAt:
           type: string
           format: date-time
-          description: Время создания в UTC плюс 10 минут.
         customerName:
           type: string
           nullable: true
           minLength: 1
           maxLength: 100
-          description: Имя клиента или null, если подтверждения не было.
         customerContact:
           type: string
           nullable: true
           minLength: 1
           maxLength: 200
-          description: Контакт клиента или null, если подтверждения не было.
         confirmedAt:
           type: string
           format: date-time
           nullable: true
-          description: Время подтверждения в UTC или null.
         cancelledAt:
           type: string
           format: date-time
           nullable: true
-          description: Время отмены в UTC или null.
     ErrorResponse:
       type: object
       required: [code, message]
@@ -431,42 +361,32 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
-          example:
-            code: INVALID_REQUEST
-            message: Проверьте параметры запроса.
+          example: {code: INVALID_REQUEST, message: Проверьте параметры запроса.}
     ResourceNotFound:
       description: Ресурс отсутствует или неактивен.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
-          example:
-            code: NOT_FOUND
-            message: Ресурс или маршрут не найден.
+          example: {code: NOT_FOUND, message: Ресурс или маршрут не найден.}
     NotFound:
       description: Запрошенная запись отсутствует.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
-          example:
-            code: NOT_FOUND
-            message: Ресурс или маршрут не найден.
+          example: {code: NOT_FOUND, message: Ресурс или маршрут не найден.}
     ContentTooLarge:
       description: Тело запроса больше 1 000 000 байт.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
-          example:
-            code: HTTP_ERROR
-            message: Запрос не может быть выполнен.
+          example: {code: HTTP_ERROR, message: Тело запроса больше 1 000 000 байт.}
     InternalError:
       description: Внутренняя ошибка сервера.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
-          example:
-            code: INTERNAL_ERROR
-            message: Внутренняя ошибка сервера.
+          example: {code: INTERNAL_ERROR, message: Внутренняя ошибка сервера.}

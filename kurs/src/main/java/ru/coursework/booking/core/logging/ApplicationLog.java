@@ -26,10 +26,14 @@ public final class ApplicationLog implements AutoCloseable {
     }
 
     public static ApplicationLog open(LogSettings settings) throws IOException {
+        return open(settings, "");
+    }
+
+    public static ApplicationLog open(LogSettings settings, String prefix) throws IOException {
         Files.createDirectories(settings.directory());
-        FileHandler events = openFile(settings, "events");
+        FileHandler events = openFile(settings, prefix + "events");
         try {
-            return new ApplicationLog(events, openFile(settings, "errors"));
+            return new ApplicationLog(events, openFile(settings, prefix + "errors"));
         } catch (IOException | RuntimeException exception) {
             events.close();
             throw exception;

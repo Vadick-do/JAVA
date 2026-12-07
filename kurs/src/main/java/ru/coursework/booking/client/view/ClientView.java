@@ -1,6 +1,6 @@
 package ru.coursework.booking.client.view;
 
-import ru.coursework.booking.client.model.HoldResponse;
+import ru.coursework.booking.client.model.BookingResponse;
 import ru.coursework.booking.client.model.ResourceResponse;
 import ru.coursework.booking.client.model.SlotResponse;
 
@@ -25,12 +25,18 @@ public final class ClientView {
     }
 
     public String readChoice() throws IOException {
-        output.println();
-        output.println("1. Проверить доступность сервера");
-        output.println("2. Список ресурсов");
-        output.println("3. Свободные слоты");
-        output.println("4. Создать холд");
-        output.println("0. Выход");
+        output.print("""
+
+                1. Проверить доступность сервера
+                2. Список ресурсов
+                3. Свободные слоты
+                4. Создать холд
+                5. Мои брони
+                6. Посмотреть бронь
+                7. Подтвердить бронь
+                8. Отменить бронь
+                0. Выход
+                """);
         return read("Выберите пункт: ");
     }
 
@@ -77,9 +83,16 @@ public final class ClientView {
         }
     }
 
-    public void showHold(HoldResponse hold) {
-        output.printf("Холд создан. UUID: %s, слот: %d, статус: %s.%n", hold.id(), hold.slotId(), hold.status());
-        output.printf("Срок холда: %s (или до начала слота, если оно наступит раньше).%n", hold.expiresAt());
+    public void showHold(BookingResponse hold) {
+        output.println("Холд создан.");
+        showBooking(hold);
+    }
+
+    public void showBooking(BookingResponse booking) {
+        output.printf("UUID: %s, слот: %d, статус: %s.%n", booking.id(), booking.slotId(), booking.status());
+        if (booking.status().equals("HOLD")) {
+            output.printf("Срок холда: %s (или до начала слота, если оно наступит раньше).%n", booking.expiresAt());
+        }
     }
 
     public void showMessage(String message) {

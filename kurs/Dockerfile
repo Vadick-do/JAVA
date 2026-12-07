@@ -5,6 +5,18 @@ COPY .mvn/ .mvn/
 COPY src/ src/
 RUN mvn -B -ntp verify
 
+FROM build AS swagger-assets
+WORKDIR /swagger
+RUN jar xf /app/target/swagger/swagger-ui.jar && \
+    mkdir assets && \
+    cp META-INF/resources/webjars/swagger-ui/*/swagger-ui.css \
+       META-INF/resources/webjars/swagger-ui/*/swagger-ui-bundle.js assets/
+
+FROM nginx:1.30.8-alpine AS swagger
+COPY swagger/default.conf /etc/nginx/conf.d/default.conf
+COPY swagger/index.html /usr/share/nginx/html/index.html
+COPY --from=swagger-assets /swagger/assets/ /usr/share/nginx/html/swagger/assets/
+
 FROM eclipse-temurin:21.0.13_9-jre-noble AS java-runtime
 WORKDIR /app
 

@@ -11,7 +11,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 import ru.coursework.booking.core.config.AppConfig;
 import ru.coursework.booking.core.domain.Booking;
 import ru.coursework.booking.core.domain.BookingStatus;
-import ru.coursework.booking.core.domain.Slot;
 import ru.coursework.booking.core.repository.postgres.ConnectionFactory;
 import ru.coursework.booking.core.repository.postgres.MigrationRunner;
 import ru.coursework.booking.features.bookings.repository.BookingRepository;
@@ -191,7 +190,7 @@ class BookingServiceIT {
                 Booking independent;
                 List<Integer> workerPids;
                 try {
-                    new PostgresResourceRepository().lockById(blocker, 7).orElseThrow();
+                    new PostgresResourceRepository().updateDetails(blocker, 7, "Стол", 4).orElseThrow();
                     for (long slotId : List.of(1L, 2L, 6L)) {
                         attempts.add(submitHold(workers, ready, start, slotId));
                     }
@@ -214,6 +213,30 @@ class BookingServiceIT {
             } finally {
                 stopWorkers(workers, attempts);
             }
+        }
+    }
+
+    @Test
+    void createsHoldOnAnotherSlotOfTheSameResourceWhileFirstSlotIsLocked() throws Exception {
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+        try (Connection blocker = connections.open(); Connection observer = connections.open()) {
+            blocker.setAutoCommit(false);
+            Future<Booking> first;
+            try {
+                new PostgresSlotRepository().lockById(blocker, 1).orElseThrow();
+                first = workers.submit(() -> service.createHold(1));
+                awaitBlockedCompetitors(observer, backendPid(blocker), 1);
+
+                Booking second = workers.submit(() -> service.createHold(2)).get(2, TimeUnit.SECONDS);
+                assertEquals(2, second.getSlotId());
+                assertEquals("HOLD", readStatus(second.getId()));
+            } finally {
+                blocker.rollback();
+            }
+            assertEquals(1, first.get(5, TimeUnit.SECONDS).getSlotId());
+            assertEquals(2, countBookings());
+        } finally {
+            stopWorkers(workers, List.of());
         }
     }
 
@@ -601,32 +624,23 @@ class BookingServiceIT {
     }
 
     @Test
-    void cleanupSkipsAStaleCandidateAfterAcquiringTheSlotLock() throws Exception {
-        ExecutorService worker = Executors.newSingleThreadExecutor();
+    void cleanupProcessesAnUnlockedSlotAndReturnsToTheLockedSlotOnTheNextPass() throws Exception {
         try (Connection blocker = connections.open(); Connection observer = connections.open()) {
-            UUID oldId = insertBooking(observer, 1, "HOLD", bookings.currentTime(observer).minusSeconds(660));
+            Instant oldTime = bookings.currentTime(observer).minusSeconds(660);
+            UUID locked = insertBooking(observer, 1, "HOLD", oldTime.minusSeconds(1));
+            UUID available = insertBooking(observer, 2, "HOLD", oldTime);
             blocker.setAutoCommit(false);
-            Booking replacement;
-            Future<Integer> attempt;
             try {
-                Slot slot = new PostgresSlotRepository().lockById(blocker, 1).orElseThrow();
-                attempt = worker.submit(service::expirePendingHolds);
-                awaitBlockedCompetitors(observer, backendPid(blocker), 1);
-
-                Instant now = bookings.currentTime(blocker);
-                assertEquals(1, bookings.expireHolds(blocker, slot.getId(), now));
-                replacement = Booking.hold(UUID.randomUUID(), slot, now);
-                bookings.insertHold(blocker, replacement);
-                blocker.commit();
+                new PostgresSlotRepository().lockById(blocker, 1).orElseThrow();
+                assertEquals(1, service.expirePendingHolds());
+                assertEquals("HOLD", readStatus(locked));
+                assertEquals("EXPIRED", readStatus(available));
             } finally {
                 blocker.rollback();
             }
-            assertEquals(0, attempt.get(7, TimeUnit.SECONDS).intValue());
-            assertEquals("EXPIRED", readStatus(oldId));
-            assertEquals("HOLD", readStatus(replacement.getId()));
+            assertEquals(1, service.expirePendingHolds());
+            assertEquals("EXPIRED", readStatus(locked));
             assertEquals(2, countBookings());
-        } finally {
-            stopWorkers(worker, List.of());
         }
     }
 
@@ -637,13 +651,22 @@ class BookingServiceIT {
             id = insertBooking(connection, 1, "HOLD", bookings.currentTime(connection).minusSeconds(660));
         }
 
-        var race = queueBehindSlotLock(service::expirePendingHolds,
-                () -> service.confirmBooking(id, "Анна", "контакт"));
-
-        assertEquals(1, race.first().get(7, TimeUnit.SECONDS).intValue());
-        ExecutionException error = assertThrows(ExecutionException.class,
-                () -> race.second().get(7, TimeUnit.SECONDS));
-        assertInstanceOf(IllegalStateException.class, error.getCause());
+        try (ExecutorService workers = Executors.newFixedThreadPool(2)) {
+            CountDownLatch start = new CountDownLatch(1);
+            Future<Integer> cleanup = workers.submit(() -> {
+                start.await();
+                return service.expirePendingHolds();
+            });
+            Future<Booking> confirmation = workers.submit(() -> {
+                start.await();
+                return service.confirmBooking(id, "Анна", "контакт");
+            });
+            start.countDown();
+            ExecutionException error = assertThrows(ExecutionException.class,
+                    () -> confirmation.get(7, TimeUnit.SECONDS));
+            assertInstanceOf(IllegalStateException.class, error.getCause());
+            assertTrue(cleanup.get(7, TimeUnit.SECONDS) <= 1);
+        }
         assertEquals("EXPIRED", readStatus(id));
         assertEquals(1, countBookings());
     }
@@ -694,10 +717,22 @@ class BookingServiceIT {
             oldId = insertBooking(connection, 1, "HOLD", bookings.currentTime(connection).minusSeconds(660));
         }
 
-        var race = queueBehindSlotLock(() -> service.createHold(1), service::expirePendingHolds);
-
-        Booking replacement = race.first().get(7, TimeUnit.SECONDS);
-        assertEquals(0, race.second().get(7, TimeUnit.SECONDS).intValue());
+        Booking replacement;
+        try (Connection blocker = connections.open(); Connection observer = connections.open();
+             ExecutorService worker = Executors.newSingleThreadExecutor()) {
+            blocker.setAutoCommit(false);
+            Future<Booking> attempt;
+            try {
+                new PostgresSlotRepository().lockById(blocker, 1).orElseThrow();
+                attempt = worker.submit(() -> service.createHold(1));
+                awaitBlockedCompetitors(observer, backendPid(blocker), 1);
+                assertEquals(0, service.expirePendingHolds());
+            } finally {
+                blocker.rollback();
+            }
+            replacement = attempt.get(7, TimeUnit.SECONDS);
+        }
+        assertEquals(0, service.expirePendingHolds());
         assertNotEquals(oldId, replacement.getId());
         assertEquals(1, replacement.getSlotId());
         assertEquals("EXPIRED", readStatus(oldId));

@@ -18,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
 import java.util.NoSuchElementException;
@@ -140,9 +141,9 @@ public final class AdminConsole {
         if (!resource.isActive()) {
             throw new IllegalArgumentException("Ресурс неактивен.");
         }
-        System.out.println("Укажите часы по UTC, например 2026-12-01T09:00:00Z.");
-        Instant from = readTime("Начало: ");
-        Instant to = readTime("Конец: ");
+        Instant nextHour = Instant.now().truncatedTo(ChronoUnit.HOURS).plus(1, ChronoUnit.HOURS);
+        Instant from = readTime("Начало (UTC)", nextHour);
+        Instant to = readTime("Конец (UTC)", from.plus(1, ChronoUnit.DAYS));
         int total = SlotService.gridSize(from, to);
         System.out.printf("Ресурс %d — %s. Интервал UTC [%s, %s). Слотов в сетке: %d.%n",
                 resource.getId(), display(resource.getName()), from, to, total);
@@ -179,7 +180,7 @@ public final class AdminConsole {
         String format = "%-19s %-32s %-14s %11s  %s%n";
         System.out.printf(format, "ID", "Название", "Тип", "Вместимость", "Состояние");
         for (Resource resource : result) {
-            String name = resource.getName().replaceAll("\\p{Cntrl}", " ");
+            String name = display(resource.getName());
             if (name.codePointCount(0, name.length()) > 32) {
                 name = name.substring(0, name.offsetByCodePoints(0, 31)) + "…";
             }
@@ -208,9 +209,9 @@ public final class AdminConsole {
 
     private void showSlots() throws SQLException, IOException {
         long resourceId = readResourceId();
-        System.out.println("Укажите диапазон до 7 суток по UTC, например 2026-12-01T09:00:00Z.");
-        Instant from = readTime("Начало: ");
-        Instant to = readTime("Конец: ");
+        Instant currentHour = Instant.now().truncatedTo(ChronoUnit.HOURS);
+        Instant from = readTime("Начало (UTC)", currentHour);
+        Instant to = readTime("Конец (UTC)", from.plus(1, ChronoUnit.DAYS));
         List<Slot> result = slots.findAvailable(resourceId, from, to);
         if (result.isEmpty()) {
             System.out.println("Свободных слотов нет.");
@@ -308,9 +309,15 @@ public final class AdminConsole {
         return value == null ? "—" : value.toString().replaceAll("\\p{Cntrl}", " ");
     }
 
-    private Instant readTime(String prompt) throws IOException {
+    private Instant readTime(String label, Instant defaultTime) throws IOException {
+        String value = read(label + " (Enter — " + defaultTime + "): ");
+        if (value.isEmpty()) {
+            return defaultTime;
+        }
         try {
-            return Instant.parse(read(prompt));
+            Instant time = Instant.parse(value);
+            SlotService.validateDate(time);
+            return time;
         } catch (DateTimeParseException exception) {
             throw new IllegalArgumentException("Укажите дату и время в формате ГГГГ-ММ-ДДTчч:мм:ссZ.");
         }

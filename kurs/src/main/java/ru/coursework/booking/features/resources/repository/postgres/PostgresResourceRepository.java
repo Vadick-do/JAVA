@@ -37,7 +37,7 @@ public final class PostgresResourceRepository implements ResourceRepository {
         if (connection.getAutoCommit()) {
             throw new IllegalStateException("Для блокировки ресурса нужна явная транзакция.");
         }
-        String sql = "SELECT id, name, type, capacity, active FROM resources WHERE id = ? FOR UPDATE";
+        String sql = "SELECT id, name, type, capacity, active FROM resources WHERE id = ? FOR SHARE";
         return findOne(connection, id, sql);
     }
 

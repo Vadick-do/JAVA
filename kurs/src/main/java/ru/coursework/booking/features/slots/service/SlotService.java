@@ -49,6 +49,12 @@ public final class SlotService {
         return (int) ChronoUnit.HOURS.between(from, to);
     }
 
+    public static void validateDate(Instant time) {
+        if (time.isBefore(EARLIEST_BOUNDARY) || !time.isBefore(LATEST_BOUNDARY_EXCLUSIVE)) {
+            throw new IllegalArgumentException("Границы диапазона должны быть в годах от 0001 до 9999 по UTC.");
+        }
+    }
+
     public int generate(long resourceId, Instant from, Instant to) throws SQLException {
         validateResourceId(resourceId);
         gridSize(from, to);
@@ -88,9 +94,8 @@ public final class SlotService {
         if (!from.isBefore(to)) {
             throw new IllegalArgumentException("Начало диапазона должно быть раньше конца.");
         }
-        if (from.isBefore(EARLIEST_BOUNDARY) || !to.isBefore(LATEST_BOUNDARY_EXCLUSIVE)) {
-            throw new IllegalArgumentException("Границы диапазона должны быть в годах от 0001 до 9999 по UTC.");
-        }
+        validateDate(from);
+        validateDate(to);
         if (Duration.between(from, to).compareTo(Duration.ofDays(7)) > 0) {
             throw new IllegalArgumentException("Диапазон не должен превышать 7 суток.");
         }

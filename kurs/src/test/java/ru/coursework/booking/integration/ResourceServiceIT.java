@@ -83,12 +83,23 @@ class ResourceServiceIT {
     @Test
     void validatesChangesBeforeWriting() throws SQLException {
         assertThrows(IllegalArgumentException.class, () -> service.create(" ", ResourceType.TABLE, 2));
+        assertThrows(IllegalArgumentException.class, () -> service.create("\u00a0", ResourceType.TABLE, 2));
+        assertThrows(IllegalArgumentException.class, () -> service.create("\ud800", ResourceType.TABLE, 2));
         assertThrows(IllegalArgumentException.class, () -> service.create("а".repeat(101), ResourceType.TABLE, 2));
         assertThrows(IllegalArgumentException.class, () -> service.create("Стол\0", ResourceType.TABLE, 2));
         assertThrows(IllegalArgumentException.class, () -> service.create("Стол", null, 2));
         assertThrows(IllegalArgumentException.class, () -> service.create("Стол", ResourceType.TABLE, 0));
         assertThrows(IllegalArgumentException.class, () -> service.updateDetails(1, "Стол", -1));
         assertTrue(service.findAll().isEmpty());
+    }
+
+    @Test
+    void readsAndRenamesAResourceWithAnOldBlankName() throws SQLException {
+        insertResource(7, "\u00a0", "TABLE", 4, true);
+
+        assertEquals("\u00a0", service.findById(7).orElseThrow().getName());
+        assertThrows(IllegalArgumentException.class, () -> service.updateDetails(7, "\u00a0", 4));
+        assertEquals("Стол", service.updateDetails(7, "Стол", 4).getName());
     }
 
     @Test

@@ -126,7 +126,7 @@ class BookingTransactionIT {
             if (row.equals("SLOT")) {
                 assertTrue(slots.lockById(first, 1).isPresent());
             } else {
-                assertTrue(resources.lockById(first, 7).isPresent());
+                assertTrue(resources.updateDetails(first, 7, "Стол", 4).isPresent());
             }
             Instant transactionStartedAt = transactionTime(second);
             int firstPid = backendPid(first);

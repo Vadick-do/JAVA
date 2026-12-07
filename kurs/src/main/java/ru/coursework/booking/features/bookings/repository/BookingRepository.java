@@ -11,14 +11,12 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface BookingRepository {
-    record ExpiredHoldCandidate(UUID id, long slotId) {}
-
     Optional<Booking> findById(Connection connection, UUID id) throws SQLException;
 
     List<Booking> findRecent(Connection connection, Long resourceId, BookingStatus status, int limit)
             throws SQLException;
 
-    List<ExpiredHoldCandidate> findExpiredHoldCandidates(Connection connection, int limit) throws SQLException;
+    int expirePendingHolds(Connection connection, int limit) throws SQLException;
 
     Instant currentTime(Connection connection) throws SQLException;
 

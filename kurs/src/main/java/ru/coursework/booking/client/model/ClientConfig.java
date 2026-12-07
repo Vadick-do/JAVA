@@ -6,14 +6,24 @@ import java.util.Map;
 
 public record ClientConfig(URI serverUri, Duration connectTimeout, Duration requestTimeout) {
     public static ClientConfig fromEnvironment(Map<String, String> environment) {
-        URI serverUri = readServerUri(environment.getOrDefault("BOOKING_SERVER_URL", "http://localhost:8080"));
+        return fromEnvironment(environment, null);
+    }
+
+    public static ClientConfig fromEnvironment(Map<String, String> environment, URI savedServerUri) {
+        String explicitUrl = environment.get("BOOKING_SERVER_URL");
+        URI serverUri = savedServerUri;
+        if (explicitUrl != null) {
+            serverUri = readServerUri(explicitUrl);
+        } else if (serverUri == null) {
+            serverUri = readServerUri(environment.getOrDefault("CLIENT_DEFAULT_SERVER_URL", "http://localhost:8080"));
+        }
         Duration connectTimeout = readTimeout(environment, "CLIENT_CONNECT_TIMEOUT_MS", 1500);
         Duration requestTimeout = readTimeout(environment, "CLIENT_REQUEST_TIMEOUT_MS", 3000);
         return new ClientConfig(serverUri, connectTimeout, requestTimeout);
     }
 
-    private static URI readServerUri(String value) {
-        String error = "BOOKING_SERVER_URL должен содержать HTTP(S)-адрес сервера, например http://127.0.0.1:8080.";
+    static URI readServerUri(String value) {
+        String error = "Неверный HTTP(S)-адрес сервера в BOOKING_SERVER_URL.";
         URI uri;
         try {
             uri = URI.create(value.strip());
@@ -28,7 +38,7 @@ public record ClientConfig(URI serverUri, Duration connectTimeout, Duration requ
                 || (!path.isEmpty() && !path.equals("/"))) {
             throw new IllegalArgumentException(error);
         }
-        return uri;
+        return uri.resolve("/");
     }
 
     private static Duration readTimeout(Map<String, String> environment, String name, int defaultMillis) {

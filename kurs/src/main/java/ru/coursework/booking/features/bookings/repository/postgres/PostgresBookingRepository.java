@@ -86,26 +86,27 @@ public final class PostgresBookingRepository implements BookingRepository {
     }
 
     @Override
-    public List<ExpiredHoldCandidate> findExpiredHoldCandidates(Connection connection, int limit) throws SQLException {
+    public int expirePendingHolds(Connection connection, int limit) throws SQLException {
         String sql = """
-                SELECT b.id, b.slot_id
-                FROM bookings b JOIN slots s ON s.id = b.slot_id
-                WHERE b.status = 'HOLD'
-                  AND (b.expires_at <= statement_timestamp() OR s.starts_at <= statement_timestamp())
-                ORDER BY b.expires_at, b.id
-                LIMIT ?
+                WITH expired AS (
+                    SELECT b.id, s.starts_at
+                    FROM bookings b JOIN slots s ON s.id = b.slot_id
+                    WHERE b.status = 'HOLD'
+                      AND (b.expires_at <= statement_timestamp() OR s.starts_at <= statement_timestamp())
+                    ORDER BY b.expires_at, b.id
+                    LIMIT ?
+                    FOR UPDATE OF s SKIP LOCKED
+                )
+                UPDATE bookings b SET status = 'EXPIRED'
+                FROM expired
+                WHERE b.id = expired.id AND b.status = 'HOLD'
+                  AND (b.expires_at <= statement_timestamp() OR expired.starts_at <= statement_timestamp())
                 """;
-        List<ExpiredHoldCandidate> candidates = new ArrayList<>();
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setQueryTimeout(5);
             statement.setInt(1, limit);
-            try (ResultSet rows = statement.executeQuery()) {
-                while (rows.next()) {
-                    candidates.add(new ExpiredHoldCandidate(rows.getObject("id", UUID.class), rows.getLong("slot_id")));
-                }
-            }
+            return statement.executeUpdate();
         }
-        return candidates;
     }
 
     @Override

@@ -11,7 +11,7 @@ public final class Resource {
         if (id <= 0) {
             throw new IllegalArgumentException("ID ресурса должен быть положительным.");
         }
-        String normalizedName = validateDetails(name, capacity);
+        String normalizedName = normalizeDetails(name, capacity);
         if (type == null) {
             throw new IllegalArgumentException("Тип ресурса должен быть указан.");
         }
@@ -23,6 +23,12 @@ public final class Resource {
     }
 
     public static String validateDetails(String name, int capacity) {
+        String normalizedName = normalizeDetails(name, capacity);
+        TextFields.validate(normalizedName, "Название ресурса");
+        return normalizedName;
+    }
+
+    private static String normalizeDetails(String name, int capacity) {
         if (name == null || name.isBlank()) {
             throw new IllegalArgumentException("Название ресурса не должно быть пустым.");
         }

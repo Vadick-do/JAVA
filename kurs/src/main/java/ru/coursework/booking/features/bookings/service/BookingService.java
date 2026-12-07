@@ -6,7 +6,6 @@ import ru.coursework.booking.core.domain.Resource;
 import ru.coursework.booking.core.domain.Slot;
 import ru.coursework.booking.core.repository.postgres.ConnectionFactory;
 import ru.coursework.booking.features.bookings.repository.BookingRepository;
-import ru.coursework.booking.features.bookings.repository.BookingRepository.ExpiredHoldCandidate;
 import ru.coursework.booking.features.resources.repository.ResourceRepository;
 import ru.coursework.booking.features.slots.repository.SlotRepository;
 
@@ -148,42 +147,8 @@ public final class BookingService {
     }
 
     public int expirePendingHolds() throws SQLException {
-        List<ExpiredHoldCandidate> candidates;
         try (Connection connection = connections.openForCleanup()) {
-            candidates = bookings.findExpiredHoldCandidates(connection, EXPIRATION_BATCH_SIZE);
-        }
-        int expiredCount = 0;
-        for (ExpiredHoldCandidate candidate : candidates) {
-            if (Thread.currentThread().isInterrupted()) {
-                break;
-            }
-            if (expireHold(candidate)) {
-                expiredCount++;
-            }
-        }
-        return expiredCount;
-    }
-
-    private boolean expireHold(ExpiredHoldCandidate candidate) throws SQLException {
-        try (Connection connection = connections.openForCleanup()) {
-            connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
-            connection.setAutoCommit(false);
-            try {
-                boolean expired = false;
-                if (slots.lockById(connection, candidate.slotId()).isPresent()) {
-                    Booking booking = bookings.findById(connection, candidate.id()).orElse(null);
-                    if (booking != null && booking.getSlotId() == candidate.slotId()) {
-                        Instant now = bookings.currentTime(connection);
-                        expired = booking.expire(now) != booking
-                                && bookings.expireHolds(connection, candidate.slotId(), now) == 1;
-                    }
-                }
-                connection.commit();
-                return expired;
-            } catch (SQLException | RuntimeException error) {
-                rollback(connection, error);
-                throw error;
-            }
+            return bookings.expirePendingHolds(connection, EXPIRATION_BATCH_SIZE);
         }
     }
 

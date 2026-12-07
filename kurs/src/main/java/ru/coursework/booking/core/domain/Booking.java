@@ -95,8 +95,8 @@ public final class Booking {
     }
 
     public Booking confirm(String name, String contact, Instant now) {
-        String normalizedName = normalizeCustomerField(name, 100, "Имя клиента");
-        String normalizedContact = normalizeCustomerField(contact, 200, "Контакт клиента");
+        String normalizedName = validateCustomerField(name, 100, "Имя клиента");
+        String normalizedContact = validateCustomerField(contact, 200, "Контакт клиента");
         BookingStatus effectiveStatus = getEffectiveStatus(now);
         if (effectiveStatus == BookingStatus.CONFIRMED) {
             if (customerName.strip().equals(normalizedName) && customerContact.strip().equals(normalizedContact)) {
@@ -111,8 +111,8 @@ public final class Booking {
     }
 
     public static void validateCustomerDetails(String name, String contact) {
-        normalizeCustomerField(name, 100, "Имя клиента");
-        normalizeCustomerField(contact, 200, "Контакт клиента");
+        validateCustomerField(name, 100, "Имя клиента");
+        validateCustomerField(contact, 200, "Контакт клиента");
     }
 
     public Booking cancel(Instant now) {
@@ -129,6 +129,12 @@ public final class Booking {
             return new Booking(id, slot, BookingStatus.EXPIRED, createdAt, null, null, null, null);
         }
         return this;
+    }
+
+    private static String validateCustomerField(String value, int maxLength, String field) {
+        String normalized = normalizeCustomerField(value, maxLength, field);
+        TextFields.validate(normalized, field);
+        return normalized;
     }
 
     private static String normalizeCustomerField(String value, int maxLength, String field) {

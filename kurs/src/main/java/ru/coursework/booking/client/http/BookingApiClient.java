@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
-import ru.coursework.booking.client.model.HoldResponse;
+import ru.coursework.booking.client.model.BookingResponse;
 import ru.coursework.booking.client.model.ResourceResponse;
 import ru.coursework.booking.client.model.SlotResponse;
 
@@ -21,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -63,14 +64,45 @@ public final class BookingApiClient {
         return getList(path, SlotResponse.class);
     }
 
-    public HoldResponse createHold(long slotId) throws IOException, InterruptedException {
-        byte[] body = JSON.writeValueAsBytes(new CreateHoldRequest(slotId));
-        HttpRequest request = request("/api/v1/holds")
+    public BookingResponse createHold(long slotId) throws IOException, InterruptedException {
+        return postBooking("/api/v1/holds", new CreateHoldRequest(slotId), 201);
+    }
+
+    public BookingResponse getBooking(UUID id) throws IOException, InterruptedException {
+        HttpRequest request = request(bookingPath(id)).header("Accept", "application/json").GET().build();
+        return readBooking(request, 200);
+    }
+
+    public BookingResponse confirmBooking(UUID id, String name, String contact)
+            throws IOException, InterruptedException {
+        return postBooking(bookingPath(id) + "/confirm", new ConfirmBookingRequest(name, contact), 200);
+    }
+
+    public BookingResponse cancelBooking(UUID id) throws IOException, InterruptedException {
+        HttpRequest request = request(bookingPath(id) + "/cancel")
+                .header("Accept", "application/json")
+                .POST(HttpRequest.BodyPublishers.noBody())
+                .build();
+        return readBooking(request, 200);
+    }
+
+    private BookingResponse postBooking(String path, Record payload, int status)
+            throws IOException, InterruptedException {
+        byte[] body = JSON.writeValueAsBytes(payload);
+        HttpRequest request = request(path)
                 .header("Accept", "application/json")
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body))
                 .build();
-        return readJson(send(request, 201), JSON.readerFor(HoldResponse.class));
+        return readBooking(request, status);
+    }
+
+    private BookingResponse readBooking(HttpRequest request, int status) throws IOException, InterruptedException {
+        return readJson(send(request, status), JSON.readerFor(BookingResponse.class));
+    }
+
+    private static String bookingPath(UUID id) {
+        return "/api/v1/bookings/" + id;
     }
 
     private <T> List<T> getList(String path, Class<T> itemType) throws IOException, InterruptedException {
@@ -143,6 +175,9 @@ public final class BookingApiClient {
     }
 
     private record CreateHoldRequest(long slotId) {
+    }
+
+    private record ConfirmBookingRequest(String customerName, String customerContact) {
     }
 
     private record ErrorResponse(String code, String message) {
