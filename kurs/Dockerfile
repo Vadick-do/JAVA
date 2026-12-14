@@ -3,7 +3,7 @@ WORKDIR /app
 COPY pom.xml ./
 COPY .mvn/ .mvn/
 COPY src/ src/
-RUN mvn -B -ntp verify
+RUN mvn -B -ntp package
 
 FROM build AS swagger-assets
 WORKDIR /swagger

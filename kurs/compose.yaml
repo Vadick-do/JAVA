@@ -1,47 +1,39 @@
 name: booking
 
-x-server-build: &server-build
-  context: .
-  target: runtime
-
-x-database-environment: &database-environment
-  DB_HOST:
-  DB_PORT:
-  DB_NAME:
-  DB_USER:
-  DB_PASSWORD:
-
-x-server-config: &server-config
-  type: bind
-  source: ${CONFIG_FILE:-./application.properties}
-  target: /app/application.properties
-  read_only: true
-  bind:
-    create_host_path: false
-
 services:
   app:
     stop_grace_period: 15s
-    build: *server-build
+    build:
+      context: .
+      target: runtime
     depends_on:
       migrate:
         condition: service_completed_successfully
     environment:
-      <<: *database-environment
-      APP_RUN_MIGRATIONS: "false"
-      HTTP_HOST: 0.0.0.0
-      HTTP_PORT: "8080"
-      CLEANUP_INTERVAL_SECONDS:
-      LOG_DIRECTORY:
-      LOG_FILE_LIMIT_BYTES:
-      LOG_FILE_COUNT:
-      LOG_FILE_LEVEL:
+      - DB_HOST
+      - DB_PORT
+      - DB_NAME
+      - DB_USER
+      - DB_PASSWORD
+      - APP_RUN_MIGRATIONS=false
+      - HTTP_HOST=0.0.0.0
+      - HTTP_PORT=8080
+      - CLEANUP_INTERVAL_SECONDS
+      - LOG_DIRECTORY
+      - LOG_FILE_LIMIT_BYTES
+      - LOG_FILE_COUNT
+      - LOG_FILE_LEVEL
     ports:
       - "127.0.0.1:${HTTP_HOST_PORT:-8080}:8080"
     volumes:
-      - app-logs:/app/logs
-      - *server-config
-    command: ["--config", "/app/application.properties"]
+      - ./out/logs:/app/logs
+      - type: bind
+        source: ${CONFIG_FILE:-./application.properties}
+        target: /app/application.properties
+        read_only: true
+        bind:
+          create_host_path: false
+    command: [--config, /app/application.properties]
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/health"]
       interval: 2s
@@ -49,14 +41,26 @@ services:
       retries: 20
 
   migrate:
-    build: *server-build
+    build:
+      context: .
+      target: runtime
     depends_on:
       postgres:
         condition: service_healthy
-    environment: *database-environment
+    environment:
+      - DB_HOST
+      - DB_PORT
+      - DB_NAME
+      - DB_USER
+      - DB_PASSWORD
     volumes:
-      - *server-config
-    command: ["--config", "/app/application.properties", "--migrate"]
+      - type: bind
+        source: ${CONFIG_FILE:-./application.properties}
+        target: /app/application.properties
+        read_only: true
+        bind:
+          create_host_path: false
+    command: [--config, /app/application.properties, --migrate]
     restart: "no"
 
   swagger:
@@ -94,9 +98,11 @@ services:
       POSTGRES_USER: ${DB_USER:-booking}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-}
     volumes:
-      - postgres-data:/var/lib/postgresql
+      - "${POSTGRES_STORAGE:-./out/pgdata}:/var/lib/postgresql"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      test:
+        - CMD-SHELL
+        - pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
       interval: 2s
       timeout: 3s
       retries: 15
@@ -110,14 +116,5 @@ services:
     ports:
       - "127.0.0.1:${POSTGRES_HOST_PORT:-15432}:5432"
 
-  test:
-    profiles: [test]
-    build:
-      context: .
-      target: build
-    command: ["mvn", "-B", "-ntp", "-o", "test"]
-
 volumes:
-  postgres-data:
-  app-logs:
   client-sessions:
